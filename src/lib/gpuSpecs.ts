@@ -87,6 +87,7 @@ export function supportedCudaMajors(n: SearchNodeItem): number[] {
 
 export const GPU_MEMORY_TIERS: { label: string; bytes: number }[] = [
   { label: "16 GB+", bytes: 16 * GiB },
+  { label: "24 GB+", bytes: 24 * GiB },
   { label: "32 GB+", bytes: 32 * GiB },
   { label: "40 GB+", bytes: 40 * GiB },
   { label: "80 GB+", bytes: 80 * GiB },
