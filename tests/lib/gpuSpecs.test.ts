@@ -91,26 +91,43 @@ describe("VRAM and CUDA filters", () => {
     gpuNode("mi100", "Arcturus GL-XL [Instinct MI100]"),
     NO_GPU,
   ];
+  // VRAM and CUDA filters only take effect with Has GPU on.
+  const GPU_ON = { ...DEFAULT_FILTERS, hasGpu: true };
 
   it("filters by minimum VRAM per GPU", () => {
-    const f = { ...DEFAULT_FILTERS, minGpuMemory: 32 * GiB };
+    const f = { ...GPU_ON, minGpuMemory: 32 * GiB };
     expect(applyFilters(nodes, f).map((n) => n.uid)).toEqual(["v100", "a100", "mi100"]);
   });
 
   it("filters by CUDA version, matching any selected", () => {
-    expect(applyFilters(nodes, { ...DEFAULT_FILTERS, cudaVersions: new Set([13]) }).map((n) => n.uid)).toEqual(["a100"]);
-    expect(applyFilters(nodes, { ...DEFAULT_FILTERS, cudaVersions: new Set([11]) }).map((n) => n.uid)).toEqual(["k80", "v100", "a100"]);
+    expect(applyFilters(nodes, { ...GPU_ON, cudaVersions: new Set([13]) }).map((n) => n.uid)).toEqual(["a100"]);
+    expect(applyFilters(nodes, { ...GPU_ON, cudaVersions: new Set([11]) }).map((n) => n.uid)).toEqual(["k80", "v100", "a100"]);
   });
 
   it("counts facets ignoring the facet's own selection", () => {
-    const f = { ...DEFAULT_FILTERS, cudaVersions: new Set([13]) };
+    const f = { ...GPU_ON, cudaVersions: new Set([13]) };
     expect(computeFacetCount(nodes, f, "cuda", 12)).toBe(2);
     expect(computeFacetCount(nodes, f, "gpuMemory", 16 * GiB)).toBe(1);
   });
 
   it("shows chips for both filters", () => {
-    const chips = getActiveFilterChips({ ...DEFAULT_FILTERS, minGpuMemory: 40 * GiB, cudaVersions: new Set([12]) });
-    expect(chips.map((c) => c.label)).toEqual(["VRAM: 40 GB+", "CUDA: 12.x"]);
+    const chips = getActiveFilterChips({ ...GPU_ON, minGpuMemory: 40 * GiB, cudaVersions: new Set([12]) });
+    expect(chips.map((c) => c.label)).toEqual(["Has GPU", "VRAM: 40 GB+", "CUDA: 12.x"]);
+  });
+
+  it("ignores VRAM and CUDA selections while Has GPU is off", () => {
+    const f = { ...DEFAULT_FILTERS, minGpuMemory: 80 * GiB, cudaVersions: new Set([13]) };
+    expect(applyFilters(nodes, f)).toHaveLength(nodes.length);
+    expect(getActiveFilterChips(f)).toEqual([]);
+  });
+
+  it("clears VRAM and CUDA when the Has GPU chip is removed", () => {
+    const f = { ...GPU_ON, minGpuMemory: 80 * GiB, cudaVersions: new Set([13]) };
+    const hasGpuChip = getActiveFilterChips(f).find((c) => c.id === "hasGpu")!;
+    const cleared = hasGpuChip.clear(f);
+    expect(cleared.hasGpu).toBeNull();
+    expect(cleared.minGpuMemory).toBeNull();
+    expect(cleared.cudaVersions.size).toBe(0);
   });
 
   it("feeds the advanced GPU Memory facet from the table", () => {

@@ -195,8 +195,9 @@ export function applyFilters(nodes: SearchNodeItem[], f: FilterState): SearchNod
     if (f.availabilityWindow === "now" && f.duration === "any" && n.availability !== "available") return false;
     if (f.hasGpu !== null && (n.gpu?.gpu ?? false) !== f.hasGpu) return false;
     if (f.gpuModels.size > 0 && !f.gpuModels.has(n.gpu?.gpu_model ?? "")) return false;
-    if (f.minGpuMemory !== null && (gpuMemoryBytes(n) ?? 0) < f.minGpuMemory) return false;
-    if (f.cudaVersions.size > 0 && !supportedCudaMajors(n).some((v) => f.cudaVersions.has(v))) return false;
+    // VRAM and CUDA filters only take effect while Has GPU is on.
+    if (f.hasGpu === true && f.minGpuMemory !== null && (gpuMemoryBytes(n) ?? 0) < f.minGpuMemory) return false;
+    if (f.hasGpu === true && f.cudaVersions.size > 0 && !supportedCudaMajors(n).some((v) => f.cudaVersions.has(v))) return false;
     if (f.arch && n.architecture?.platform_type !== f.arch) return false;
     if (f.minRam !== null && (n.main_memory?.ram_size ?? 0) < f.minRam) return false;
     if (f.infiniband && !n.infiniband) return false;
@@ -251,7 +252,7 @@ export function computeFacetCount(
 
 function clearFacet(f: FilterState, facet: FacetKey): FilterState {
   switch (facet) {
-    case "hasGpu": return { ...f, hasGpu: null, gpuModels: new Set() };
+    case "hasGpu": return { ...f, hasGpu: null, gpuModels: new Set(), minGpuMemory: null, cudaVersions: new Set() };
     case "gpuModel": return { ...f, gpuModels: new Set() };
     case "gpuMemory": return { ...f, minGpuMemory: null };
     case "cuda": return { ...f, cudaVersions: new Set() };
@@ -390,11 +391,15 @@ export function getActiveFilterChips(f: FilterState): FilterChip[] {
   const chips: FilterChip[] = [];
 
   if (f.hasGpu === true) {
-    chips.push({ id: "hasGpu", label: "Has GPU", clear: (cur) => ({ ...cur, hasGpu: null, gpuModels: new Set() }) });
+    chips.push({
+      id: "hasGpu",
+      label: "Has GPU",
+      clear: (cur) => ({ ...cur, hasGpu: null, gpuModels: new Set(), minGpuMemory: null, cudaVersions: new Set() }),
+    });
   }
   chips.push(...setChips(f.gpuModels, "gpuModels", "GPU", (v) => v));
 
-  if (f.minGpuMemory !== null) {
+  if (f.hasGpu === true && f.minGpuMemory !== null) {
     const tier = GPU_MEMORY_TIERS.find((t) => t.bytes === f.minGpuMemory);
     chips.push({
       id: "minGpuMemory",
@@ -402,7 +407,7 @@ export function getActiveFilterChips(f: FilterState): FilterChip[] {
       clear: (cur) => ({ ...cur, minGpuMemory: null }),
     });
   }
-  chips.push(...setChips(f.cudaVersions, "cudaVersions", "CUDA", (v) => `${v}.x`));
+  if (f.hasGpu === true) chips.push(...setChips(f.cudaVersions, "cudaVersions", "CUDA", (v) => `${v}.x`));
 
   if (f.arch !== null) {
     chips.push({ id: "arch", label: `Arch: ${f.arch}`, clear: (cur) => ({ ...cur, arch: null }) });

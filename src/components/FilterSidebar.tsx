@@ -578,73 +578,80 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
           count={computeFacetCount(all, filters, "hasGpu", true)}
           checked={filters.hasGpu === true}
           onCheckedChange={(v) =>
-            onFiltersChange({ ...filters, hasGpu: v ? true : null, gpuModels: new Set() })
+            // VRAM, CUDA and model filters only apply to GPU nodes, so unchecking Has GPU clears them.
+            onFiltersChange({ ...filters, hasGpu: v ? true : null, gpuModels: new Set(), minGpuMemory: null, cudaVersions: new Set() })
           }
         />
-        {filters.hasGpu === true && gpuModels.length > 0 && (
-          <div className="ml-4 mt-1 space-y-0.5">
-            {gpuModels.map((m) => {
-              const count = computeFacetCount(all, filters, "gpuModel", m);
+        {filters.hasGpu === true && (
+          <div className="ml-4">
+            <p className="text-xs text-grey-med mt-2 mb-0.5">VRAM per GPU</p>
+            <label className="flex items-center gap-2 py-0.5 cursor-pointer text-sm text-grey-dark hover:text-link">
+              <input
+                type="radio"
+                name="min-gpu-memory"
+                value="any"
+                checked={filters.minGpuMemory === null}
+                onChange={() => onFiltersChange({ ...filters, minGpuMemory: null })}
+                className="accent-brand-info"
+              />
+              Any
+            </label>
+            {GPU_MEMORY_TIERS.map(({ label, bytes }) => {
+              const count = computeFacetCount(all, filters, "gpuMemory", bytes);
               return (
-                <FacetCheckbox
-                  key={m}
-                  id={`gpu-model-${m}`}
-                  label={m}
-                  count={count}
-                  checked={filters.gpuModels.has(m)}
-                  onCheckedChange={() =>
-                    onFiltersChange({ ...filters, gpuModels: toggleSet(filters.gpuModels, m) })
-                  }
-                />
+                <label key={label} className={`flex items-center justify-between gap-2 py-0.5 cursor-pointer text-sm ${count === 0 ? "text-grey-med" : "text-grey-dark hover:text-link"}`}>
+                  <span className="flex items-center gap-2 min-w-0 overflow-hidden">
+                    <input
+                      type="radio"
+                      name="min-gpu-memory"
+                      value={bytes}
+                      checked={filters.minGpuMemory === bytes}
+                      onChange={() => count > 0 && onFiltersChange({ ...filters, minGpuMemory: bytes })}
+                      disabled={count === 0}
+                      className="accent-brand-info flex-shrink-0"
+                    />
+                    <span className="truncate" title={label}>{label}</span>
+                  </span>
+                  <span className={`text-xs tabular-nums flex-shrink-0 ${count === 0 ? "text-grey-med" : "text-grey"}`}>({count})</span>
+                </label>
               );
             })}
+
+            <p className="text-xs text-grey-med mt-2 mb-0.5">CUDA support</p>
+            {CUDA_MAJOR_VERSIONS.map(({ major }) => (
+              <FacetCheckbox
+                key={major}
+                id={`cuda-${major}`}
+                label={`CUDA ${major}.x`}
+                count={computeFacetCount(all, filters, "cuda", major)}
+                checked={filters.cudaVersions.has(major)}
+                onCheckedChange={() => onFiltersChange({ ...filters, cudaVersions: toggleNumSet(filters.cudaVersions, major) })}
+              />
+            ))}
+            {gpuModels.length > 0 && (
+              <>
+                <p className="text-xs text-grey-med mt-2 mb-0.5">Model</p>
+                <div className="space-y-0.5">
+                  {gpuModels.map((m) => {
+                    const count = computeFacetCount(all, filters, "gpuModel", m);
+                    return (
+                      <FacetCheckbox
+                        key={m}
+                        id={`gpu-model-${m}`}
+                        label={m}
+                        count={count}
+                        checked={filters.gpuModels.has(m)}
+                        onCheckedChange={() =>
+                          onFiltersChange({ ...filters, gpuModels: toggleSet(filters.gpuModels, m) })
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </div>
         )}
-
-        <p className="text-xs text-grey-med mt-2 mb-0.5">VRAM per GPU</p>
-        <label className="flex items-center gap-2 py-0.5 cursor-pointer text-sm text-grey-dark hover:text-link">
-          <input
-            type="radio"
-            name="min-gpu-memory"
-            value="any"
-            checked={filters.minGpuMemory === null}
-            onChange={() => onFiltersChange({ ...filters, minGpuMemory: null })}
-            className="accent-brand-info"
-          />
-          Any
-        </label>
-        {GPU_MEMORY_TIERS.map(({ label, bytes }) => {
-          const count = computeFacetCount(all, filters, "gpuMemory", bytes);
-          return (
-            <label key={label} className={`flex items-center justify-between gap-2 py-0.5 cursor-pointer text-sm ${count === 0 ? "text-grey-med" : "text-grey-dark hover:text-link"}`}>
-              <span className="flex items-center gap-2 min-w-0 overflow-hidden">
-                <input
-                  type="radio"
-                  name="min-gpu-memory"
-                  value={bytes}
-                  checked={filters.minGpuMemory === bytes}
-                  onChange={() => count > 0 && onFiltersChange({ ...filters, minGpuMemory: bytes })}
-                  disabled={count === 0}
-                  className="accent-brand-info flex-shrink-0"
-                />
-                <span className="truncate" title={label}>{label}</span>
-              </span>
-              <span className={`text-xs tabular-nums flex-shrink-0 ${count === 0 ? "text-grey-med" : "text-grey"}`}>({count})</span>
-            </label>
-          );
-        })}
-
-        <p className="text-xs text-grey-med mt-2 mb-0.5">CUDA support</p>
-        {CUDA_MAJOR_VERSIONS.map(({ major }) => (
-          <FacetCheckbox
-            key={major}
-            id={`cuda-${major}`}
-            label={`CUDA ${major}.x`}
-            count={computeFacetCount(all, filters, "cuda", major)}
-            checked={filters.cudaVersions.has(major)}
-            onCheckedChange={() => onFiltersChange({ ...filters, cudaVersions: toggleNumSet(filters.cudaVersions, major) })}
-          />
-        ))}
       </Section>
 
       <Section title="CPU Architecture">
