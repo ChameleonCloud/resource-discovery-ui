@@ -24,6 +24,7 @@ import {
 import type { FlavorFilterState } from "../lib/flavorFilters";
 import { DEFAULT_FLAVOR_FILTERS, VCPU_TIERS, RAM_FLAVOR_TIERS, DISK_FLAVOR_TIERS, COST_TIERS, applyFlavorFilters } from "../lib/flavorFilters";
 import { RAM_TIERS } from "../lib/availability";
+import { CUDA_MAJOR_VERSIONS, GPU_MEMORY_TIERS, gpuMemoryBytes } from "../lib/gpuSpecs";
 import { KVM_ENABLED, isCoreSite } from "../lib/sites";
 
 interface Props {
@@ -289,7 +290,7 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
       ramSizes: uniqueValues(all, ramSizeGib).filter((v) => v > 0),
       gpuCounts: uniqueValues(gpuNodes, (n) => n.gpu?.gpu_count).filter((v): v is number => v != null),
       gpuVendors: uniqueValues(gpuNodes, (n) => n.gpu?.gpu_vendor).filter(Boolean) as string[],
-      gpuMemories: uniqueValues(gpuNodes, (n) => n.gpu?.gpu_memory).filter((v): v is number => v != null),
+      gpuMemories: uniqueValues(gpuNodes, gpuMemoryBytes).filter((v): v is number => v != null),
       fpgaBoardModels: uniqueValues(fpgaNodes, (n) => n.fpga?.board_model).filter(Boolean) as string[],
       fpgaBoardVendors: uniqueValues(fpgaNodes, (n) => n.fpga?.board_vendor).filter(Boolean) as string[],
       netModels: uniqueNestedValues(all, (n) => (n.network_adapters ?? []).map((a) => a.model)),
@@ -331,7 +332,8 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
   }
 
   const isFiltered = view === "bare-metal"
-    ? (sitesDifferFromDefault || chipSelectionsSize > 0 || filters.hasGpu !== null || filters.gpuModels.size > 0 || filters.arch !== null ||
+    ? (sitesDifferFromDefault || chipSelectionsSize > 0 || filters.hasGpu !== null || filters.gpuModels.size > 0 ||
+       filters.minGpuMemory !== null || filters.cudaVersions.size > 0 || filters.arch !== null ||
        filters.minRam !== null || filters.infiniband ||
        filters.availabilityWindow !== DEFAULT_FILTERS.availabilityWindow ||
        filters.duration !== DEFAULT_FILTERS.duration || hasAnyAdvancedFilter(filters))
@@ -598,6 +600,51 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
             })}
           </div>
         )}
+
+        <p className="text-xs text-grey-med mt-2 mb-0.5">VRAM per GPU</p>
+        <label className="flex items-center gap-2 py-0.5 cursor-pointer text-sm text-grey-dark hover:text-link">
+          <input
+            type="radio"
+            name="min-gpu-memory"
+            value="any"
+            checked={filters.minGpuMemory === null}
+            onChange={() => onFiltersChange({ ...filters, minGpuMemory: null })}
+            className="accent-brand-info"
+          />
+          Any
+        </label>
+        {GPU_MEMORY_TIERS.map(({ label, bytes }) => {
+          const count = computeFacetCount(all, filters, "gpuMemory", bytes);
+          return (
+            <label key={label} className={`flex items-center justify-between gap-2 py-0.5 cursor-pointer text-sm ${count === 0 ? "text-grey-med" : "text-grey-dark hover:text-link"}`}>
+              <span className="flex items-center gap-2 min-w-0 overflow-hidden">
+                <input
+                  type="radio"
+                  name="min-gpu-memory"
+                  value={bytes}
+                  checked={filters.minGpuMemory === bytes}
+                  onChange={() => count > 0 && onFiltersChange({ ...filters, minGpuMemory: bytes })}
+                  disabled={count === 0}
+                  className="accent-brand-info flex-shrink-0"
+                />
+                <span className="truncate" title={label}>{label}</span>
+              </span>
+              <span className={`text-xs tabular-nums flex-shrink-0 ${count === 0 ? "text-grey-med" : "text-grey"}`}>({count})</span>
+            </label>
+          );
+        })}
+
+        <p className="text-xs text-grey-med mt-2 mb-0.5">CUDA support</p>
+        {CUDA_MAJOR_VERSIONS.map(({ major }) => (
+          <FacetCheckbox
+            key={major}
+            id={`cuda-${major}`}
+            label={`CUDA ${major}.x`}
+            count={computeFacetCount(all, filters, "cuda", major)}
+            checked={filters.cudaVersions.has(major)}
+            onCheckedChange={() => onFiltersChange({ ...filters, cudaVersions: toggleNumSet(filters.cudaVersions, major) })}
+          />
+        ))}
       </Section>
 
       <Section title="CPU Architecture">
@@ -910,7 +957,7 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
                       checked={new Set(Array.from(filters.gpuMemories).map(String))}
                       getId={(v) => `gpu-memory-${v}`}
                       getLabel={(v) => formatBytes(Number(v))}
-                      getCount={(v) => countWhere(all, (n) => (n.gpu?.gpu_memory ?? 0) === Number(v))}
+                      getCount={(v) => countWhere(all, (n) => (gpuMemoryBytes(n) ?? 0) === Number(v))}
                       onToggle={(v) => onFiltersChange({ ...filters, gpuMemories: toggleNumSet(filters.gpuMemories, Number(v)) })}
                     />
                   </div>
