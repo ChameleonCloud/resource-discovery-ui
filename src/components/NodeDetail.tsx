@@ -19,6 +19,7 @@ export function NodeDetail({ node, peerNodes, siteMap, reservationWindow, onClos
   const [tab, setTab] = useState<Tab>("info");
   const site = node ? siteMap.get(node.site_id) : null;
   const hideAvailability = node?.lease_mode === "flavor";
+  const sourceUrl = node?.links?.find((link) => link.rel === "source")?.href;
 
   function handleOpenChange(open: boolean) {
     if (!open) {
@@ -45,6 +46,16 @@ export function NodeDetail({ node, peerNodes, siteMap, reservationWindow, onClos
                   {site?.name ?? node?.site_id}
                   {site?.location ? ` — ${site.location}` : ""}
                 </Dialog.Description>
+                {sourceUrl && (
+                  <a
+                    href={sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-link hover:text-link-hover underline"
+                  >
+                    View raw data on GitHub
+                  </a>
+                )}
               </div>
               <Dialog.Close
                 className="text-grey hover:text-grey-dark p-1 rounded hover:bg-grey-lighter flex-shrink-0"
