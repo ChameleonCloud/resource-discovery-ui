@@ -6,6 +6,7 @@ import { useSiteMap } from "../hooks/useSites";
 import { ReservationSnippets } from "../components/ReservationSnippets";
 import type { ReservationWindow, FlavorLine } from "../components/ReservationSnippets";
 import { formatRam } from "../lib/availability";
+import { formatGpus } from "../lib/gpu";
 import { AVAILABILITY_STYLES, AVAILABILITY_LABELS } from "../components/NodeCard";
 
 interface Props {
@@ -127,7 +128,7 @@ export function CartPage({ cart, onRemoveNode, onFlavorCountChange, onClear }: P
                         <p className="text-sm font-medium text-grey-dark">{node.node_type}</p>
                         <p className="text-xs text-grey truncate">
                           RAM: {formatRam(node.main_memory?.ram_size)}
-                          {node.gpu?.gpu ? ` · GPU: ${node.gpu.gpu_model ?? "Yes"}` : ""}
+                          {node.gpu?.gpu ? ` · GPU: ${formatGpus(node.gpu, { count: true })}` : ""}
                           {node.infiniband ? " · InfiniBand" : ""}
                         </p>
                       </div>

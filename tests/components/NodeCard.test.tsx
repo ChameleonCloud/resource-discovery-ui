@@ -74,6 +74,24 @@ describe("NodeCard", () => {
     expect(screen.getByText(/A100/)).toBeInTheDocument();
   });
 
+  it("shows each GPU model with its count", () => {
+    renderCard(makeNode({
+      gpu: {
+        gpu: true,
+        gpu_count: 2,
+        gpu_model: "GP100GL [Tesla P100 PCIe 16GB], GV100GL [Tesla V100 PCIe 16GB]",
+        gpu_vendor: "NVIDIA",
+        devices: [
+          { model: "GP100GL [Tesla P100 PCIe 16GB]", vendor: "NVIDIA", count: 1 },
+          { model: "GV100GL [Tesla V100 PCIe 16GB]", vendor: "NVIDIA", count: 1 },
+        ],
+      },
+    }));
+    expect(
+      screen.getByText("GPU: 1× NVIDIA GP100GL [Tesla P100 PCIe 16GB] + 1× NVIDIA GV100GL [Tesla V100 PCIe 16GB]"),
+    ).toBeInTheDocument();
+  });
+
   it("calls onClick when card is clicked", async () => {
     const user = userEvent.setup();
     const { onClick } = renderCard();

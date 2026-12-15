@@ -3,6 +3,7 @@ import type { SearchNodeItem } from "../api/types";
 import { formatRam } from "../lib/availability";
 import { isCoreSite } from "../lib/sites";
 import { hasSsd } from "../lib/filters";
+import { formatGpus } from "../lib/gpu";
 
 interface Props {
   node: SearchNodeItem;
@@ -35,13 +36,7 @@ const AVAILABILITY_TITLES = {
 
 export function NodeSpecGrid({ node }: { node: SearchNodeItem }) {
   const hasGpu = node.gpu?.gpu ?? false;
-  const gpuLabel = hasGpu
-    ? [
-        node.gpu?.gpu_count ? `${node.gpu.gpu_count}×` : null,
-        node.gpu?.gpu_vendor,
-        node.gpu?.gpu_model ?? "Yes",
-      ].filter(Boolean).join(" ")
-    : "No";
+  const gpuLabel = formatGpus(node.gpu, { count: true, vendor: true });
 
   return (
     <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-grey">

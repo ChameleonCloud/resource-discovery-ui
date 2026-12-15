@@ -15,12 +15,20 @@ export interface SiteCollection {
   items: Site[];
 }
 
+/** One GPU model in a node, and how many of it the node has. */
+export interface GpuDevice {
+  model?: string;
+  vendor?: string;
+  count?: number;
+}
+
 export interface GpuInfo {
   gpu: boolean;
   gpu_model?: string;
   gpu_count?: number;
   gpu_memory?: number;
   gpu_vendor?: string;
+  devices?: GpuDevice[];
 }
 
 export interface FpgaInfo {

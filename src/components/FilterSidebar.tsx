@@ -8,6 +8,7 @@ import {
   countWhere,
   uniqueValues,
   uniqueNestedValues,
+  allGpuMemoriesIn,
   hasAnyAdvancedFilter,
   activeDeviceCount,
   hasGpuDirect,
@@ -24,7 +25,8 @@ import {
 import type { FlavorFilterState } from "../lib/flavorFilters";
 import { DEFAULT_FLAVOR_FILTERS, VCPU_TIERS, RAM_FLAVOR_TIERS, DISK_FLAVOR_TIERS, COST_TIERS, applyFlavorFilters } from "../lib/flavorFilters";
 import { RAM_TIERS } from "../lib/availability";
-import { CUDA_MAJOR_VERSIONS, GPU_MEMORY_TIERS, gpuMemoryBytes } from "../lib/gpuSpecs";
+import { CUDA_MAJOR_VERSIONS, GPU_MEMORY_TIERS, deviceMemoryBytes } from "../lib/gpuSpecs";
+import { gpuDevices } from "../lib/gpu";
 import { KVM_ENABLED, isCoreSite } from "../lib/sites";
 
 interface Props {
@@ -273,7 +275,7 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
     const gpuNodes = all.filter((n) => n.gpu?.gpu);
     const fpgaNodes = all.filter((n) => n.fpga?.fpga);
     return {
-      gpuModels: uniqueValues(gpuNodes, (n) => n.gpu?.gpu_model).filter((m): m is string => !!m),
+      gpuModels: uniqueNestedValues(gpuNodes, (n) => gpuDevices(n.gpu).map((d) => d.model)),
       archs: uniqueValues(all, (n) => n.architecture?.platform_type).filter((a): a is string => !!a),
       cpuModels: uniqueValues(all, (n) => n.processor?.other_description ?? n.processor?.model).filter(Boolean) as string[],
       cpuVendors: uniqueValues(all, (n) => n.processor?.vendor).filter(Boolean) as string[],
@@ -289,8 +291,8 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
       cpuOtherDescriptions: uniqueValues(all, (n) => n.processor?.other_description).filter(Boolean) as string[],
       ramSizes: uniqueValues(all, ramSizeGib).filter((v) => v > 0),
       gpuCounts: uniqueValues(gpuNodes, (n) => n.gpu?.gpu_count).filter((v): v is number => v != null),
-      gpuVendors: uniqueValues(gpuNodes, (n) => n.gpu?.gpu_vendor).filter(Boolean) as string[],
-      gpuMemories: uniqueValues(gpuNodes, gpuMemoryBytes).filter((v): v is number => v != null),
+      gpuVendors: uniqueNestedValues(gpuNodes, (n) => gpuDevices(n.gpu).map((d) => d.vendor)),
+      gpuMemories: uniqueNestedValues(gpuNodes, deviceMemoryBytes).filter((v): v is number => v != null),
       fpgaBoardModels: uniqueValues(fpgaNodes, (n) => n.fpga?.board_model).filter(Boolean) as string[],
       fpgaBoardVendors: uniqueValues(fpgaNodes, (n) => n.fpga?.board_vendor).filter(Boolean) as string[],
       netModels: uniqueNestedValues(all, (n) => (n.network_adapters ?? []).map((a) => a.model)),
@@ -950,7 +952,7 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
                       checked={filters.gpuVendors}
                       getId={(v) => `gpu-vendor-${v}`}
                       getLabel={(v) => v}
-                      getCount={(v) => countWhere(all, (n) => (n.gpu?.gpu_vendor ?? "") === v)}
+                      getCount={(v) => countWhere(all, (n) => gpuDevices(n.gpu).some((d) => d.vendor === v))}
                       onToggle={(v) => onFiltersChange({ ...filters, gpuVendors: toggleSet(filters.gpuVendors, v) })}
                     />
                   </div>
@@ -964,7 +966,7 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
                       checked={new Set(Array.from(filters.gpuMemories).map(String))}
                       getId={(v) => `gpu-memory-${v}`}
                       getLabel={(v) => formatBytes(Number(v))}
-                      getCount={(v) => countWhere(all, (n) => (gpuMemoryBytes(n) ?? 0) === Number(v))}
+                      getCount={(v) => countWhere(all, (n) => allGpuMemoriesIn(n, new Set([Number(v)])))}
                       onToggle={(v) => onFiltersChange({ ...filters, gpuMemories: toggleNumSet(filters.gpuMemories, Number(v)) })}
                     />
                   </div>
