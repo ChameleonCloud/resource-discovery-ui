@@ -135,6 +135,7 @@ export interface SearchNodeItem {
   placement?: PlacementInfo;
   supported_job_types?: SupportedJobTypes;
   admin_note?: string;
+  links?: { rel: string; href: string }[];
 }
 
 export interface NodeSearchResponse {
