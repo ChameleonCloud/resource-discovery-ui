@@ -4,6 +4,7 @@ import type { SearchNodeItem, Site, VmFlavor, StorageDevice } from "../api/types
 import { formatRam, findNextAvailableWindow } from "../lib/availability";
 import { formatBytes, hasNvme, hasGpuDirect, hasNvmeOf, activeDeviceCount, isDeviceSsd, isAdapterEnabled } from "../lib/filters";
 import { fetchNodeAvailability } from "../api/client";
+import { gpuComputeCapability, gpuMemoryBytes, supportedCudaMajors } from "../lib/gpuSpecs";
 
 type Mode = "cli" | "python" | "horizon";
 
@@ -706,7 +707,11 @@ export function NodeSpecDetails({ node }: { node: SearchNodeItem }) {
             {!!node.gpu.gpu_count && <SpecRow label="Count" value={node.gpu.gpu_count} />}
             {node.gpu.gpu_vendor && <SpecRow label="Vendor" value={node.gpu.gpu_vendor} />}
             {node.gpu.gpu_model && <SpecRow label="Model" value={node.gpu.gpu_model} />}
-            {node.gpu.gpu_memory != null && <SpecRow label="Memory" value={formatBytes(node.gpu.gpu_memory)} />}
+            {gpuMemoryBytes(node) != null && <SpecRow label="Memory per GPU" value={formatBytes(gpuMemoryBytes(node))} />}
+            {gpuComputeCapability(node) && <SpecRow label="Compute capability" value={gpuComputeCapability(node)} />}
+            {supportedCudaMajors(node).length > 0 && (
+              <SpecRow label="CUDA" value={supportedCudaMajors(node).map((v) => `${v}.x`).join(", ")} />
+            )}
           </>
         ) : (
           <SpecRow label="GPU" value="No" />
