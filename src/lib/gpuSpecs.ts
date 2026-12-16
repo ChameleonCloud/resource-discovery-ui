@@ -1,11 +1,14 @@
 import type { SearchNodeItem } from "../api/types";
+import { gpuDevices } from "./gpu";
 
 /**
  * GPU facts the reference API doesn't provide yet. The inspector only sees PCI
  * IDs, so VRAM and compute capability aren't in the node data. This table fills
- * the gap until the API serves them. If the API sends `gpu_memory`, that wins.
+ * the gap until the API serves them. If the API sends `gpu_memory` for a node with
+ * one GPU model, that wins.
  *
- * Keys are the exact `gpu.gpu_model` strings the API returns (pci.ids names).
+ * Keys are the exact GPU model strings the API returns (pci.ids names), matched against
+ * each entry of `gpu.devices` (or the deprecated `gpu.gpu_model` on older data).
  * When the reference data adds a new GPU, add it here too; tests/lib/gpuSpecs.test.ts
  * lists the live model names so a missing entry fails a test.
  *
@@ -60,29 +63,56 @@ export const CUDA_MAJOR_VERSIONS: { major: number; minCc: number; maxCc: number 
 
 const GiB = 1024 ** 3;
 
-export function gpuSpec(n: SearchNodeItem): GpuSpec | undefined {
-  if (!n.gpu?.gpu || !n.gpu.gpu_model) return undefined;
-  return GPU_SPECS[n.gpu.gpu_model];
+export function gpuSpec(model: string | undefined): GpuSpec | undefined {
+  return model ? GPU_SPECS[model] : undefined;
 }
 
-/** VRAM per GPU in bytes: the API's value if present, else the lookup table. */
+/**
+ * VRAM per GPU in bytes for each of the node's GPU models (see `gpuDevices`), in the same
+ * order; undefined where unknown. The API's node-level `gpu_memory` can only describe one
+ * model, so it's used only when the node has a single model; otherwise the lookup table.
+ */
+export function deviceMemoryBytes(n: SearchNodeItem): (number | undefined)[] {
+  const devices = gpuDevices(n.gpu);
+  if (devices.length === 1 && n.gpu?.gpu_memory != null) return [n.gpu.gpu_memory];
+  return devices.map((d) => {
+    const gib = gpuSpec(d.model)?.memoryGib;
+    return gib != null ? gib * GiB : undefined;
+  });
+}
+
+/**
+ * VRAM per GPU in bytes, taken from the node's smallest GPU so a VRAM filter only matches
+ * when every GPU meets it. Undefined if the node has no GPU or any GPU's VRAM is unknown.
+ */
 export function gpuMemoryBytes(n: SearchNodeItem): number | undefined {
-  if (!n.gpu?.gpu) return undefined;
-  if (n.gpu.gpu_memory != null) return n.gpu.gpu_memory;
-  const gib = gpuSpec(n)?.memoryGib;
-  return gib != null ? gib * GiB : undefined;
+  const mems = deviceMemoryBytes(n);
+  if (mems.length === 0 || mems.some((m) => m == null)) return undefined;
+  return Math.min(...(mems as number[]));
 }
 
+/** The node's lowest compute capability, or undefined if any GPU has none (non-NVIDIA or unknown). */
 export function gpuComputeCapability(n: SearchNodeItem): string | undefined {
-  return gpuSpec(n)?.computeCapability;
+  const ccs = gpuDevices(n.gpu).map((d) => gpuSpec(d.model)?.computeCapability);
+  if (ccs.length === 0 || ccs.some((cc) => cc == null)) return undefined;
+  return (ccs as string[]).reduce((lo, cc) => (Number(cc) < Number(lo) ? cc : lo));
 }
 
-/** CUDA major versions that can target this node's GPU; empty for non-NVIDIA or unknown GPUs. */
-export function supportedCudaMajors(n: SearchNodeItem): number[] {
-  const cc = gpuComputeCapability(n);
+/** CUDA major versions that can target one compute capability. */
+export function cudaMajorsFor(cc: string | undefined): number[] {
   if (!cc) return [];
   const v = Number(cc);
   return CUDA_MAJOR_VERSIONS.filter((c) => v >= c.minCc && v <= c.maxCc).map((c) => c.major);
+}
+
+/**
+ * CUDA major versions that can target every GPU in the node; empty if any GPU is
+ * non-NVIDIA or unknown.
+ */
+export function supportedCudaMajors(n: SearchNodeItem): number[] {
+  const perDevice = gpuDevices(n.gpu).map((d) => cudaMajorsFor(gpuSpec(d.model)?.computeCapability));
+  if (perDevice.length === 0) return [];
+  return perDevice.reduce((common, majors) => common.filter((m) => majors.includes(m)));
 }
 
 export const GPU_MEMORY_TIERS: { label: string; bytes: number }[] = [

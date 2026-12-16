@@ -177,3 +177,68 @@ describe("computeFacetCount", () => {
     expect(count).toBe(1);
   });
 });
+
+describe("multiple GPU models", () => {
+  const P100 = "GP100GL [Tesla P100 PCIe 16GB]";
+  const V100 = "GV100GL [Tesla V100 PCIe 16GB]";
+  const mixed = makeNode({
+    uid: "mixed",
+    node_type: "gpu_p100_v100",
+    infiniband: true,
+    gpu: {
+      gpu: true,
+      gpu_count: 2,
+      gpu_model: `${P100}, ${V100}`,
+      gpu_vendor: "NVIDIA",
+      devices: [
+        { model: P100, vendor: "NVIDIA", count: 1 },
+        { model: V100, vendor: "NVIDIA", count: 1 },
+      ],
+    },
+  });
+  const p100s = makeNode({
+    uid: "p100s",
+    node_type: "gpu_p100",
+    gpu: { gpu: true, gpu_count: 2, gpu_model: P100, gpu_vendor: "NVIDIA" },
+  });
+  const a100s = makeNode({
+    uid: "a100s",
+    node_type: "gpu_a100_pcie",
+    infiniband: true,
+    gpu: {
+      gpu: true,
+      gpu_count: 4,
+      gpu_model: "GA100 [A100 PCIe 80GB]",
+      gpu_vendor: "NVIDIA",
+      devices: [{ model: "GA100 [A100 PCIe 80GB]", vendor: "NVIDIA", count: 4 }],
+    },
+  });
+  const nodes = [mixed, p100s, a100s];
+
+  it("keeps a node when any of its GPU models is selected", () => {
+    expect(applyFilters(nodes, { ...DEFAULT_FILTERS, gpuModels: new Set([P100]) }).map((n) => n.uid))
+      .toEqual(["mixed", "p100s"]);
+    expect(applyFilters(nodes, { ...DEFAULT_FILTERS, gpuModels: new Set([V100]) }).map((n) => n.uid))
+      .toEqual(["mixed"]);
+  });
+
+  it("filters by vendor across GPU models", () => {
+    expect(applyFilters(nodes, { ...DEFAULT_FILTERS, gpuVendors: new Set(["NVIDIA"]) })).toHaveLength(3);
+    expect(applyFilters(nodes, { ...DEFAULT_FILTERS, gpuVendors: new Set(["AMD"]) })).toHaveLength(0);
+  });
+
+  it("filters by total GPU count", () => {
+    expect(applyFilters(nodes, { ...DEFAULT_FILTERS, gpuCounts: new Set([2]) }).map((n) => n.uid))
+      .toEqual(["mixed", "p100s"]);
+  });
+
+  it("counts a node under each of its GPU models", () => {
+    expect(computeFacetCount(nodes, DEFAULT_FILTERS, "gpuModel", P100)).toBe(2);
+    expect(computeFacetCount(nodes, DEFAULT_FILTERS, "gpuModel", V100)).toBe(1);
+  });
+
+  it("matches text in any GPU model", () => {
+    expect(applyTextQuery(nodes, "v100").map((n) => n.uid)).toEqual(["mixed"]);
+    expect(applyTextQuery(nodes, "p100").map((n) => n.uid)).toEqual(["mixed", "p100s"]);
+  });
+});

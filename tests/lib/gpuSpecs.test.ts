@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { SearchNodeItem } from "../../src/api/types";
-import { GPU_SPECS, gpuMemoryBytes, gpuComputeCapability, supportedCudaMajors } from "../../src/lib/gpuSpecs";
+import { GPU_SPECS, deviceMemoryBytes, gpuMemoryBytes, gpuComputeCapability, supportedCudaMajors } from "../../src/lib/gpuSpecs";
 import { applyFilters, computeFacetCount, getActiveFilterChips, DEFAULT_FILTERS } from "../../src/lib/filters";
 
 const GiB = 1024 ** 3;
@@ -133,5 +133,64 @@ describe("VRAM and CUDA filters", () => {
   it("feeds the advanced GPU Memory facet from the table", () => {
     const f = { ...DEFAULT_FILTERS, gpuMemories: new Set([80 * GiB]) };
     expect(applyFilters(nodes, f).map((n) => n.uid)).toEqual(["a100"]);
+  });
+});
+
+describe("nodes with more than one GPU model", () => {
+  const P100 = "GP100GL [Tesla P100 PCIe 16GB]"; // 16 GB, CC 6.0: CUDA 11, 12
+  const A100 = "GA100 [A100 PCIe 80GB]"; // 80 GB, CC 8.0: CUDA 11, 12, 13
+
+  function mixedNode(uid: string, models: string[], extra: Partial<SearchNodeItem["gpu"]> = {}): SearchNodeItem {
+    return {
+      ...gpuNode(uid, models.join(", ")),
+      gpu: {
+        gpu: true,
+        gpu_model: models.join(", "),
+        gpu_count: models.length,
+        devices: models.map((model) => ({ model, vendor: "NVIDIA", count: 1 })),
+        ...extra,
+      },
+    };
+  }
+
+  const mixed = mixedNode("mixed", [P100, A100]);
+  const GPU_ON = { ...DEFAULT_FILTERS, hasGpu: true };
+
+  it("looks up each model's VRAM and reports the smallest", () => {
+    expect(deviceMemoryBytes(mixed)).toEqual([16 * GiB, 80 * GiB]);
+    expect(gpuMemoryBytes(mixed)).toBe(16 * GiB);
+  });
+
+  it("ignores the node-level gpu_memory, which can't describe two models", () => {
+    expect(deviceMemoryBytes(mixedNode("m", [P100, A100], { gpu_memory: 1234 }))).toEqual([16 * GiB, 80 * GiB]);
+  });
+
+  it("supports only the CUDA versions every GPU supports", () => {
+    expect(supportedCudaMajors(mixed)).toEqual([11, 12]);
+    expect(gpuComputeCapability(mixed)).toBe("6.0");
+  });
+
+  it("knows nothing when one model is unknown", () => {
+    const partly = mixedNode("partly", [A100, "Some Future GPU"]);
+    expect(gpuMemoryBytes(partly)).toBeUndefined();
+    expect(supportedCudaMajors(partly)).toEqual([]);
+  });
+
+  it("matches the VRAM filter only when every GPU meets it", () => {
+    const nodes = [mixed, gpuNode("a100", A100)];
+    expect(applyFilters(nodes, { ...GPU_ON, minGpuMemory: 16 * GiB }).map((n) => n.uid)).toEqual(["mixed", "a100"]);
+    expect(applyFilters(nodes, { ...GPU_ON, minGpuMemory: 32 * GiB }).map((n) => n.uid)).toEqual(["a100"]);
+  });
+
+  it("matches the CUDA filter only when every GPU supports it", () => {
+    const nodes = [mixed, gpuNode("a100", A100)];
+    expect(applyFilters(nodes, { ...GPU_ON, cudaVersions: new Set([12]) }).map((n) => n.uid)).toEqual(["mixed", "a100"]);
+    expect(applyFilters(nodes, { ...GPU_ON, cudaVersions: new Set([13]) }).map((n) => n.uid)).toEqual(["a100"]);
+  });
+
+  it("matches the advanced GPU Memory facet only when every GPU's VRAM is selected", () => {
+    const nodes = [mixed, gpuNode("a100", A100)];
+    expect(applyFilters(nodes, { ...DEFAULT_FILTERS, gpuMemories: new Set([80 * GiB]) }).map((n) => n.uid)).toEqual(["a100"]);
+    expect(applyFilters(nodes, { ...DEFAULT_FILTERS, gpuMemories: new Set([16 * GiB, 80 * GiB]) }).map((n) => n.uid)).toEqual(["mixed", "a100"]);
   });
 });
