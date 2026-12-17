@@ -4,6 +4,8 @@ import type { SearchNodeItem, Site, VmFlavor, StorageDevice } from "../api/types
 import { formatRam, findNextAvailableWindow } from "../lib/availability";
 import { formatBytes, hasNvme, hasGpuDirect, hasNvmeOf, activeDeviceCount, isDeviceSsd, isAdapterEnabled } from "../lib/filters";
 import { fetchNodeAvailability } from "../api/client";
+import { deviceMemoryBytes, gpuSpec, supportedCudaMajors } from "../lib/gpuSpecs";
+import { formatGpus, gpuDevices } from "../lib/gpu";
 
 type Mode = "cli" | "python" | "horizon";
 
@@ -658,12 +660,7 @@ export function NodeSpecSummary({ node }: { node: SearchNodeItem }) {
       {storage.length > 0 && (
         <SpecRow label="Total storage" value={formatTotalStorage(storage)} />
       )}
-      <SpecRow
-        label="GPU"
-        value={node.gpu?.gpu
-          ? [node.gpu.gpu_vendor, node.gpu.gpu_model ?? "Yes"].filter(Boolean).join(" ")
-          : "No"}
-      />
+      <SpecRow label="GPU" value={formatGpus(node.gpu, { vendor: true })} />
       <SpecRow
         label="Availability"
         value={
@@ -676,11 +673,27 @@ export function NodeSpecSummary({ node }: { node: SearchNodeItem }) {
   );
 }
 
+/**
+ * One spec row for a value that can differ between a node's GPU models. Shows a single
+ * value when every model agrees, else one line per model in the same order as the Models
+ * row. Hidden when any model's value is unknown.
+ */
+function PerModelSpecRow({ label, values }: { label: string; values: (string | undefined)[] }) {
+  if (values.length === 0 || values.some((v) => v == null)) return null;
+  return (
+    <SpecRow
+      label={label}
+      value={new Set(values).size === 1 ? values[0] : values.map((v, i) => <div key={i}>{v}</div>)}
+    />
+  );
+}
+
 export function NodeSpecDetails({ node }: { node: SearchNodeItem }) {
   const cpu = node.processor;
   const arch = node.architecture;
   const adapters = node.network_adapters ?? [];
   const storage = node.storage_devices ?? [];
+  const gpus = gpuDevices(node.gpu);
 
   return (
     <div>
@@ -704,9 +717,26 @@ export function NodeSpecDetails({ node }: { node: SearchNodeItem }) {
         {node.gpu?.gpu ? (
           <>
             {!!node.gpu.gpu_count && <SpecRow label="Count" value={node.gpu.gpu_count} />}
-            {node.gpu.gpu_vendor && <SpecRow label="Vendor" value={node.gpu.gpu_vendor} />}
-            {node.gpu.gpu_model && <SpecRow label="Model" value={node.gpu.gpu_model} />}
-            {node.gpu.gpu_memory != null && <SpecRow label="Memory" value={formatBytes(node.gpu.gpu_memory)} />}
+            {gpus.length > 1 ? (
+              <SpecRow
+                label="Models"
+                value={gpus.map((d, i) => (
+                  <div key={`${d.model ?? ""}-${i}`}>
+                    {[d.count ? `${d.count}×` : null, d.vendor, d.model ?? "Unknown model"].filter(Boolean).join(" ")}
+                  </div>
+                ))}
+              />
+            ) : (
+              <>
+                {gpus[0]?.vendor && <SpecRow label="Vendor" value={gpus[0].vendor} />}
+                {gpus[0]?.model && <SpecRow label="Model" value={gpus[0].model} />}
+              </>
+            )}
+            <PerModelSpecRow label="Memory per GPU" values={deviceMemoryBytes(node).map((m) => (m != null ? formatBytes(m) : undefined))} />
+            <PerModelSpecRow label="Compute capability" values={gpus.map((d) => gpuSpec(d.model)?.computeCapability)} />
+            {supportedCudaMajors(node).length > 0 && (
+              <SpecRow label="CUDA" value={supportedCudaMajors(node).map((v) => `${v}.x`).join(", ")} />
+            )}
           </>
         ) : (
           <SpecRow label="GPU" value="No" />

@@ -1,9 +1,13 @@
 import type { SearchNodeItem, StorageDevice } from "../api/types";
 import { RAM_TIERS } from "./availability";
+import { GPU_MEMORY_TIERS, deviceMemoryBytes, gpuMemoryBytes, supportedCudaMajors } from "./gpuSpecs";
+import { gpuDevices } from "./gpu";
 
 export interface FilterState {
   hasGpu: boolean | null;
   gpuModels: Set<string>;
+  minGpuMemory: number | null; // bytes per GPU
+  cudaVersions: Set<number>; // CUDA major versions; a node matches if it supports any
   arch: string | null;
   minRam: number | null;
   infiniband: boolean;
@@ -49,6 +53,8 @@ export interface FilterState {
 export const DEFAULT_FILTERS: FilterState = {
   hasGpu: null,
   gpuModels: new Set(),
+  minGpuMemory: null,
+  cudaVersions: new Set(),
   arch: null,
   minRam: null,
   infiniband: false,
@@ -105,8 +111,9 @@ export function applyTextQuery(nodes: SearchNodeItem[], query: string): SearchNo
       (n.processor?.other_description?.toLowerCase().includes(q) ?? false) ||
       (n.processor?.vendor?.toLowerCase().includes(q) ?? false) ||
       (q === "gpu" && (n.gpu?.gpu ?? false)) ||
-      (n.gpu?.gpu_model?.toLowerCase().includes(q) ?? false) ||
-      (n.gpu?.gpu_vendor?.toLowerCase().includes(q) ?? false) ||
+      gpuDevices(n.gpu).some(
+        (d) => (d.model?.toLowerCase().includes(q) ?? false) || (d.vendor?.toLowerCase().includes(q) ?? false),
+      ) ||
       (q === "infiniband" && (n.infiniband ?? false)) ||
       (q === "ssd" && hasSsd(n)) ||
       (q === "nvme" && hasNvme(n)) ||
@@ -180,6 +187,20 @@ export function hasGpuDirect(n: SearchNodeItem): boolean {
   return !!n.infiniband && !!n.gpu?.gpu && GPUDIRECT_MODELS.has((n.gpu?.gpu_model ?? "").toLowerCase());
 }
 
+function hasGpuModel(n: SearchNodeItem, models: Set<string>): boolean {
+  return gpuDevices(n.gpu).some((d) => d.model !== undefined && models.has(d.model));
+}
+
+function hasGpuVendor(n: SearchNodeItem, vendors: Set<string>): boolean {
+  return gpuDevices(n.gpu).some((d) => d.vendor !== undefined && vendors.has(d.vendor));
+}
+
+/** True when the node has a GPU and every GPU's VRAM is one of `memories` (bytes). */
+export function allGpuMemoriesIn(n: SearchNodeItem, memories: Set<number>): boolean {
+  const mems = deviceMemoryBytes(n);
+  return mems.length > 0 && mems.every((m) => m != null && memories.has(m));
+}
+
 export function hasNvmeOf(n: SearchNodeItem): boolean {
   return !!n.infiniband && hasNvmePcie(n);
 }
@@ -189,7 +210,10 @@ export function applyFilters(nodes: SearchNodeItem[], f: FilterState): SearchNod
     if (f.availabilityWindow !== "any" && n.availability === "maintenance") return false;
     if (f.availabilityWindow === "now" && f.duration === "any" && n.availability !== "available") return false;
     if (f.hasGpu !== null && (n.gpu?.gpu ?? false) !== f.hasGpu) return false;
-    if (f.gpuModels.size > 0 && !f.gpuModels.has(n.gpu?.gpu_model ?? "")) return false;
+    if (f.gpuModels.size > 0 && !hasGpuModel(n, f.gpuModels)) return false;
+    // VRAM and CUDA filters only take effect while Has GPU is on, and match only when every GPU meets them.
+    if (f.hasGpu === true && f.minGpuMemory !== null && (gpuMemoryBytes(n) ?? 0) < f.minGpuMemory) return false;
+    if (f.hasGpu === true && f.cudaVersions.size > 0 && !supportedCudaMajors(n).some((v) => f.cudaVersions.has(v))) return false;
     if (f.arch && n.architecture?.platform_type !== f.arch) return false;
     if (f.minRam !== null && (n.main_memory?.ram_size ?? 0) < f.minRam) return false;
     if (f.infiniband && !n.infiniband) return false;
@@ -207,8 +231,8 @@ export function applyFilters(nodes: SearchNodeItem[], f: FilterState): SearchNod
     if (f.cpuOtherDescriptions.size > 0 && !f.cpuOtherDescriptions.has(n.processor?.other_description ?? "")) return false;
     if (f.ramSizes.size > 0 && !f.ramSizes.has(ramSizeGib(n))) return false;
     if (f.gpuCounts.size > 0 && !f.gpuCounts.has(n.gpu?.gpu_count ?? 0)) return false;
-    if (f.gpuVendors.size > 0 && !f.gpuVendors.has(n.gpu?.gpu_vendor ?? "")) return false;
-    if (f.gpuMemories.size > 0 && !f.gpuMemories.has(n.gpu?.gpu_memory ?? 0)) return false;
+    if (f.gpuVendors.size > 0 && !hasGpuVendor(n, f.gpuVendors)) return false;
+    if (f.gpuMemories.size > 0 && !allGpuMemoriesIn(n, f.gpuMemories)) return false;
     if (f.fpgaBoardModels.size > 0 && !f.fpgaBoardModels.has(n.fpga?.board_model ?? "")) return false;
     if (f.fpgaBoardVendors.size > 0 && !f.fpgaBoardVendors.has(n.fpga?.board_vendor ?? "")) return false;
     if (f.netModels.size > 0 && !(n.network_adapters ?? []).some((a) => a.model && f.netModels.has(a.model))) return false;
@@ -229,7 +253,7 @@ export function applyFilters(nodes: SearchNodeItem[], f: FilterState): SearchNod
   });
 }
 
-type FacetKey = "hasGpu" | "gpuModel" | "arch" | "ram" | "infiniband";
+type FacetKey = "hasGpu" | "gpuModel" | "gpuMemory" | "cuda" | "arch" | "ram" | "infiniband";
 
 export function computeFacetCount(
   all: SearchNodeItem[],
@@ -244,8 +268,10 @@ export function computeFacetCount(
 
 function clearFacet(f: FilterState, facet: FacetKey): FilterState {
   switch (facet) {
-    case "hasGpu": return { ...f, hasGpu: null, gpuModels: new Set() };
+    case "hasGpu": return { ...f, hasGpu: null, gpuModels: new Set(), minGpuMemory: null, cudaVersions: new Set() };
     case "gpuModel": return { ...f, gpuModels: new Set() };
+    case "gpuMemory": return { ...f, minGpuMemory: null };
+    case "cuda": return { ...f, cudaVersions: new Set() };
     case "arch": return { ...f, arch: null };
     case "ram": return { ...f, minRam: null };
     case "infiniband": return { ...f, infiniband: false };
@@ -255,7 +281,9 @@ function clearFacet(f: FilterState, facet: FacetKey): FilterState {
 function matchesFacet(n: SearchNodeItem, facet: FacetKey, value: string | boolean | number): boolean {
   switch (facet) {
     case "hasGpu": return (n.gpu?.gpu ?? false) === value;
-    case "gpuModel": return (n.gpu?.gpu_model ?? "") === value;
+    case "gpuModel": return gpuDevices(n.gpu).some((d) => d.model === value);
+    case "gpuMemory": return (gpuMemoryBytes(n) ?? 0) >= (value as number);
+    case "cuda": return supportedCudaMajors(n).includes(value as number);
     case "arch": return (n.architecture?.platform_type ?? "") === value;
     case "ram": return (n.main_memory?.ram_size ?? 0) >= (value as number);
     case "infiniband": return value ? (n.infiniband ?? false) : true;
@@ -379,9 +407,23 @@ export function getActiveFilterChips(f: FilterState): FilterChip[] {
   const chips: FilterChip[] = [];
 
   if (f.hasGpu === true) {
-    chips.push({ id: "hasGpu", label: "Has GPU", clear: (cur) => ({ ...cur, hasGpu: null, gpuModels: new Set() }) });
+    chips.push({
+      id: "hasGpu",
+      label: "Has GPU",
+      clear: (cur) => ({ ...cur, hasGpu: null, gpuModels: new Set(), minGpuMemory: null, cudaVersions: new Set() }),
+    });
   }
   chips.push(...setChips(f.gpuModels, "gpuModels", "GPU", (v) => v));
+
+  if (f.hasGpu === true && f.minGpuMemory !== null) {
+    const tier = GPU_MEMORY_TIERS.find((t) => t.bytes === f.minGpuMemory);
+    chips.push({
+      id: "minGpuMemory",
+      label: `VRAM: ${tier?.label ?? `${formatBytes(f.minGpuMemory)}+`}`,
+      clear: (cur) => ({ ...cur, minGpuMemory: null }),
+    });
+  }
+  if (f.hasGpu === true) chips.push(...setChips(f.cudaVersions, "cudaVersions", "CUDA", (v) => `${v}.x`));
 
   if (f.arch !== null) {
     chips.push({ id: "arch", label: `Arch: ${f.arch}`, clear: (cur) => ({ ...cur, arch: null }) });
