@@ -1,11 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SearchNodeItem, Site, VmFlavor } from "../../src/api/types";
 import type { CartItem } from "../../src/hooks/useCart";
 import { DiscoveryPage } from "../../src/pages/DiscoveryPage";
+import { parseLocalHour } from "../../src/lib/urlState";
 import { fetchNodeAvailability, fetchNodeSearch, fetchSiteFlavors, fetchSites } from "../../src/api/client";
 
 vi.mock("../../src/api/client", async (importOriginal) => ({
@@ -79,23 +80,49 @@ function mockNodeTypes() {
   vi.mocked(fetchNodeSearch).mockResolvedValue({ total: items.length, offset: 0, items });
 }
 
-function renderPage(cart: CartItem[] = [], query = "") {
+function CurrentUrl() {
+  const { pathname, search } = useLocation();
+  return <output aria-label="Current URL">{pathname + search}</output>;
+}
+
+function currentUrl(): URL {
+  return new URL(screen.getByLabelText("Current URL").textContent!, "http://localhost");
+}
+
+function renderPage(cart: CartItem[] = [], query = "", url = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = (
+    <DiscoveryPage
+      cart={cart}
+      query={query}
+      onQueryChange={vi.fn()}
+      onCartChange={vi.fn()}
+      onFlavorCountChange={vi.fn()}
+      onClearCart={vi.fn()}
+    />
+  );
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <DiscoveryPage
-          cart={cart}
-          query={query}
-          onQueryChange={vi.fn()}
-          onCartChange={vi.fn()}
-          onFlavorCountChange={vi.fn()}
-          onClearCart={vi.fn()}
-        />
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route path="/" element={page}>
+            <Route path="nodes/:siteId/:clusterId/:uid" element={null} />
+            <Route path="flavors/:siteId/:uid" element={null} />
+          </Route>
+        </Routes>
+        <CurrentUrl />
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
+
+beforeAll(() => {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+    unobserve() {}
+  };
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -255,5 +282,100 @@ describe("DiscoveryPage", () => {
     expect(await screen.findByRole("tab", { name: "CHI@TACC", selected: true })).toBeInTheDocument();
     expect(await screen.findByText("No flavors found")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Switch to KVM@TACC →" })).toBeInTheDocument();
+  });
+});
+
+describe("DiscoveryPage URL state", () => {
+  it("restores the VM view and site from the URL", async () => {
+    mockApi({ kvm: [flavor("g1.h100.vgpu.1g.12gb")], tacc: [flavor("m1.tiny")] });
+    renderPage([], "", "/?view=vms&vmSite=kvm");
+
+    expect(await screen.findByRole("tab", { name: "KVM@TACC", selected: true })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "g1.h100.vgpu.1g.12gb details" })).toBeInTheDocument();
+  });
+
+  it("writes the view and VM site to the URL", async () => {
+    mockApi({ kvm: [flavor("m1.small")], tacc: [flavor("m1.tiny")] });
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "Virtual Machines" }));
+    await userEvent.click(within(await screen.findByRole("tablist", { name: "Virtual machine sites" })).getByRole("tab", { name: "KVM@TACC" }));
+
+    expect(currentUrl().searchParams.get("view")).toBe("vms");
+    expect(currentUrl().searchParams.get("vmSite")).toBe("kvm");
+  });
+
+  it("restores selected sites and node types from the URL", async () => {
+    mockNodeTypes();
+    renderPage([], "", "/?sites=tacc");
+
+    expect(await screen.findByRole("button", { name: "tacc-bm01 at CHI@TACC" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "uc-bm01 at CHI@UC" })).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "CHI@UC" })).not.toBeChecked();
+  });
+
+  it("writes site and node type choices to the URL, and drops them on reset", async () => {
+    mockNodeTypes();
+    renderPage();
+    await userEvent.click(await screen.findByRole("checkbox", { name: "CHI@TACC" }));
+    await userEvent.click(screen.getByRole("button", { name: /Any node type/ }));
+    await userEvent.click(screen.getByRole("checkbox", { name: /compute_skylake/ }));
+
+    expect(currentUrl().searchParams.getAll("sites")).toEqual(["uc"]);
+    expect(currentUrl().searchParams.getAll("types")).toContain("uc:compute_skylake");
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(currentUrl().search).toBe("");
+  });
+
+  it("restores bare-metal filters, grouping and sort from the URL", async () => {
+    mockNodeTypes();
+    renderPage([], "", "/?availabilityWindow=now&group=type&sort=alphabetical");
+
+    expect(await screen.findByDisplayValue("Available starting now")).toBeInTheDocument();
+    expect(screen.getByLabelText("By node type")).toBeChecked();
+    expect(screen.getByRole("combobox", { name: "Sort by" })).toHaveValue("alphabetical");
+  });
+
+  it("keeps the list's query string when opening and closing a node", async () => {
+    mockApi({});
+    renderPage([], "", "/?group=individual&sort=alphabetical");
+    await userEvent.click(await screen.findByRole("button", { name: "uc-bm01 at CHI@UC" }));
+
+    expect(currentUrl().pathname).toBe("/nodes/uc/chameleon/uc-uc-bm01");
+    expect(currentUrl().searchParams.get("sort")).toBe("alphabetical");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Reserve Node" }));
+    expect(currentUrl().searchParams.get("tab")).toBe("reserve");
+
+    await userEvent.keyboard("{Escape}");
+    expect(currentUrl().pathname).toBe("/");
+    expect(currentUrl().searchParams.get("sort")).toBe("alphabetical");
+    expect(currentUrl().searchParams.has("tab")).toBe(false);
+  });
+
+  it("restores the reservation calendar's view and range from the URL", async () => {
+    mockApi({});
+    renderPage([], "", "/?avail=timeline&cal=day&calStart=2026-12-20T08:00&calEnd=2026-12-21T08:00");
+
+    expect(await screen.findByLabelText("Start date")).toHaveValue("2026-12-20");
+    expect(screen.getByLabelText("Start hour")).toHaveValue(8);
+    expect(screen.getByLabelText("End date")).toHaveValue("2026-12-21");
+    expect(screen.getByRole("button", { name: "day" })).toHaveClass("bg-brand-info");
+  });
+
+  it("writes the calendar range once it leaves today, and drops it on Today", async () => {
+    mockApi({});
+    renderPage([], "", "/?avail=timeline");
+    await userEvent.click(await screen.findByRole("button", { name: "day" }));
+    expect(currentUrl().searchParams.get("cal")).toBe("day");
+    expect(currentUrl().searchParams.has("calStart")).toBe(false);
+
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(parseLocalHour(currentUrl().searchParams.get("calStart"))).not.toBeNull();
+    expect(screen.getByLabelText("Start date")).toHaveValue(currentUrl().searchParams.get("calStart")!.slice(0, 10));
+
+    await userEvent.click(screen.getByRole("button", { name: "Today" }));
+    expect(currentUrl().searchParams.has("calStart")).toBe(false);
+    expect(currentUrl().searchParams.get("cal")).toBe("day");
   });
 });

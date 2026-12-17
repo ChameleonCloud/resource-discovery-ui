@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { Routes, Route, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SearchNodeItem, VmFlavor } from "./api/types";
@@ -7,6 +7,8 @@ import { SearchBar } from "./components/SearchBar";
 import { DiscoveryPage } from "./pages/DiscoveryPage";
 import { CartPage } from "./pages/CartPage";
 import { useCart, cartItemCount } from "./hooks/useCart";
+import { useUrlParams } from "./hooks/useUrlParams";
+import { PARAM, writeValue } from "./lib/urlState";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -19,7 +21,12 @@ const queryClient = new QueryClient({
 
 function AppInner() {
   const { cart, dispatch } = useCart();
-  const [query, setQuery] = useState("");
+  const [params, updateParams] = useUrlParams();
+  const query = params.get(PARAM.query) ?? "";
+  const setQuery = useCallback(
+    (q: string) => updateParams((p) => writeValue(p, PARAM.query, q)),
+    [updateParams],
+  );
   const [resetKey, setResetKey] = useState(0);
   const [searchEnterSignal, setSearchEnterSignal] = useState(0);
   const [filtersSummary, setFiltersSummary] = useState("");
@@ -35,8 +42,8 @@ function AppInner() {
 
   const cartCount = useMemo(() => cartItemCount(cart), [cart]);
 
+  // The logo links to "/" with no query string, which clears the URL state; remount to reset the rest.
   function handleReset() {
-    setQuery("");
     setResetKey((k) => k + 1);
   }
 
