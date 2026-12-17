@@ -2,13 +2,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import type { SearchNodeItem, Reservation } from "../api/types";
 import { fetchNodeAvailability } from "../api/client";
-import { toDateInput } from "../lib/dateUtils";
+import { toDateInput, truncateToHour } from "../lib/dateUtils";
 
 const DAY_MS = 86400000;
 const HOUR_MS = 3600000;
 const LABEL_W = 200;
 
 type ViewMode = "month" | "week" | "day";
+
+// Each view is a sliding window, not the calendar week or month: week and month
+// show whole days starting today, and day shows the next 24 hours.
+const VIEW_DAYS: Record<ViewMode, number> = { month: 30, week: 7, day: 1 };
 
 interface ViewConfig {
   columns: number;
@@ -21,28 +25,38 @@ function startOfDay(d: Date): Date {
   return r;
 }
 
-function startOfWeek(d: Date): Date {
-  const r = startOfDay(d);
-  r.setDate(r.getDate() - r.getDay());
-  return r;
-}
-
-function startOfMonth(d: Date): Date {
-  const r = startOfDay(d);
-  r.setDate(1);
-  return r;
-}
-
 function addDays(d: Date, n: number): Date {
   const r = new Date(d);
   r.setDate(r.getDate() + n);
   return r;
 }
 
-function addMonths(d: Date, n: number): Date {
-  const r = new Date(d);
-  r.setMonth(r.getMonth() + n);
-  return r;
+// Where a view's window starts when it's shown for the day containing `anchor`.
+// Week and month start at midnight. Day starts at the current hour when the
+// anchor is today, so "now" stays at the left edge instead of mid-track.
+function windowStart(anchor: Date, mode: ViewMode): Date {
+  const day = startOfDay(anchor);
+  if (mode !== "day") return day;
+  const nowHour = truncateToHour();
+  return day.getTime() === startOfDay(nowHour).getTime() ? nowHour : anchor;
+}
+
+interface DaySegment {
+  day: Date;
+  from: number;
+  to: number;
+}
+
+// Splits [start, end) at local midnights so day labels line up with real days
+// even when the window starts partway through one.
+function daySegments(start: Date, end: Date): DaySegment[] {
+  const segments: DaySegment[] = [];
+  for (let day = startOfDay(start); day < end; day = addDays(day, 1)) {
+    const from = Math.max(day.getTime(), start.getTime());
+    const to = Math.min(addDays(day, 1).getTime(), end.getTime());
+    if (to > from) segments.push({ day, from, to });
+  }
+  return segments;
 }
 
 function GridLines({ columns, colWidth }: { columns: number; colWidth: number }) {
@@ -72,8 +86,8 @@ interface Props {
 
 export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, staleSiteIds }: Props) {
   const [viewMode, setViewMode] = useState<ViewMode>("week");
-  const [startDate, setStartDate] = useState<Date>(() => startOfWeek(new Date()));
-  const [endDate, setEndDate] = useState<Date>(() => addDays(startOfWeek(new Date()), 7));
+  const [startDate, setStartDate] = useState<Date>(() => windowStart(new Date(), "week"));
+  const [endDate, setEndDate] = useState<Date>(() => addDays(windowStart(new Date(), "week"), VIEW_DAYS.week));
   const [tooltip, setTooltip] = useState<string | null>(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
   const containerRef = useRef<HTMLDivElement>(null);
@@ -99,49 +113,25 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
   const trackWidth = Math.max(containerWidth - LABEL_W, config.columns);
   const colWidth = trackWidth / config.columns;
 
+  // Switching views stays on the same day rather than jumping to the start of a
+  // calendar week or month.
   function changeViewMode(mode: ViewMode) {
     setViewMode(mode);
-    const s = startDate;
-    if (mode === "month") {
-      const ms = startOfMonth(s);
-      setStartDate(ms);
-      setEndDate(addMonths(ms, 1));
-    } else if (mode === "week") {
-      const sw = startOfWeek(s);
-      setStartDate(sw);
-      setEndDate(addDays(sw, 7));
-    } else {
-      const sd = startOfDay(s);
-      setStartDate(sd);
-      setEndDate(addDays(sd, 1));
-    }
+    const start = windowStart(startDate, mode);
+    setStartDate(start);
+    setEndDate(addDays(start, VIEW_DAYS[mode]));
   }
 
   function shiftDates(dir: 1 | -1) {
-    if (viewMode === "month") {
-      setStartDate((d) => addMonths(d, dir));
-      setEndDate((d) => addMonths(d, dir));
-    } else if (viewMode === "week") {
-      setStartDate((d) => addDays(d, dir * 7));
-      setEndDate((d) => addDays(d, dir * 7));
-    } else {
-      setStartDate((d) => addDays(d, dir));
-      setEndDate((d) => addDays(d, dir));
-    }
+    const days = dir * VIEW_DAYS[viewMode];
+    setStartDate((d) => addDays(d, days));
+    setEndDate((d) => addDays(d, days));
   }
 
   function goToToday() {
-    const now = new Date();
-    if (viewMode === "month") {
-      setStartDate(startOfMonth(now));
-      setEndDate(addMonths(startOfMonth(now), 1));
-    } else if (viewMode === "week") {
-      setStartDate(startOfWeek(now));
-      setEndDate(addDays(startOfWeek(now), 7));
-    } else {
-      setStartDate(startOfDay(now));
-      setEndDate(addDays(startOfDay(now), 1));
-    }
+    const start = windowStart(new Date(), viewMode);
+    setStartDate(start);
+    setEndDate(addDays(start, VIEW_DAYS[viewMode]));
   }
 
   function handleStartChange(dateStr: string) {
@@ -273,6 +263,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
           <span className="font-medium">Start</span>
           <input
             type="date"
+            aria-label="Start date"
             value={toDateInput(startDate)}
             onChange={(e) => handleStartChange(e.target.value)}
             className="border border-grey-light rounded px-1 py-0.5 text-xs"
@@ -281,6 +272,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
             type="number"
             min={0}
             max={23}
+            aria-label="Start hour"
             value={startDate.getHours()}
             onChange={(e) => handleStartHourChange(e.target.value)}
             className="border border-grey-light rounded px-1 py-0.5 text-xs w-12"
@@ -292,6 +284,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
           <span className="font-medium">End</span>
           <input
             type="date"
+            aria-label="End date"
             value={toDateInput(endDate)}
             onChange={(e) => handleEndChange(e.target.value)}
             className="border border-grey-light rounded px-1 py-0.5 text-xs"
@@ -300,6 +293,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
             type="number"
             min={0}
             max={23}
+            aria-label="End hour"
             value={endDate.getHours()}
             onChange={(e) => handleEndHourChange(e.target.value)}
             className="border border-grey-light rounded px-1 py-0.5 text-xs w-12"
@@ -316,31 +310,21 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
 
       {/* Time axis header */}
       <div className="flex mb-1 sticky top-0 bg-white z-10" style={{ paddingLeft: LABEL_W }}>
-        {viewMode === "month" &&
-          Array.from({ length: config.columns }, (_, i) => {
-            const d = addDays(startDate, i);
-            const isToday = startOfDay(now).getTime() === startOfDay(d).getTime();
+        {viewMode !== "day" &&
+          daySegments(startDate, endDate).map(({ day, from, to }) => {
+            const isToday = startOfDay(now).getTime() === day.getTime();
+            // Leave a partial day at either edge unlabeled when it's too narrow to fit one.
+            const showLabel = to - from >= DAY_MS / 2;
             return (
               <div
-                key={i}
-                style={{ width: colWidth, flexShrink: 0 }}
-                className={`text-[9px] text-center overflow-hidden ${isToday ? "font-bold text-brand-info" : "text-grey-med"}`}
+                key={day.getTime()}
+                style={{ width: ((to - from) / rangeMs) * trackWidth, flexShrink: 0 }}
+                className={`text-[9px] text-center overflow-hidden whitespace-nowrap ${viewMode === "week" ? "border-l border-grey-light" : ""} ${isToday ? "font-bold text-brand-info" : "text-grey-med"}`}
               >
-                {d.getDate()}
-              </div>
-            );
-          })}
-        {viewMode === "week" &&
-          Array.from({ length: config.columns }, (_, i) => {
-            const d = addDays(startDate, i);
-            const isToday = startOfDay(now).getTime() === startOfDay(d).getTime();
-            return (
-              <div
-                key={i}
-                style={{ width: colWidth, flexShrink: 0 }}
-                className={`text-[9px] text-center overflow-hidden border-l border-grey-light ${isToday ? "font-bold text-brand-info" : "text-grey-med"}`}
-              >
-                {d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
+                {showLabel &&
+                  (viewMode === "month"
+                    ? day.getDate()
+                    : day.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }))}
               </div>
             );
           })}
@@ -403,7 +387,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
                     )),
                   )}
                   {nowFrac !== null && (
-                    <div className="absolute top-0 bottom-0 w-px bg-brand-info" style={{ left: nowFrac * trackWidth }} />
+                    <div data-testid="now-line" className="absolute top-0 bottom-0 w-px bg-brand-info" style={{ left: nowFrac * trackWidth }} />
                   )}
                 </div>
               </div>
@@ -449,7 +433,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
                       />
                     ))}
                     {nowFrac !== null && (
-                      <div className="absolute top-0 bottom-0 w-px bg-brand-info" style={{ left: nowFrac * trackWidth }} />
+                      <div data-testid="now-line" className="absolute top-0 bottom-0 w-px bg-brand-info" style={{ left: nowFrac * trackWidth }} />
                     )}
                   </div>
                 </div>
