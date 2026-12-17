@@ -4,19 +4,25 @@ import type { SearchNodeItem, Site } from "../api/types";
 import { AvailabilityCalendar } from "./AvailabilityCalendar";
 import { NodeSpecSummary, NodeSpecDetails, ReservationSnippets } from "./ReservationSnippets";
 import type { ReservationWindow } from "./ReservationSnippets";
+import type { DetailTab } from "../lib/urlState";
 
 interface Props {
   node: SearchNodeItem | null;
   peerNodes: SearchNodeItem[];
   siteMap: Map<string, Site>;
   reservationWindow?: ReservationWindow | null;
+  /** Controlled tab; falls back to internal state when omitted. */
+  tab?: DetailTab;
+  onTabChange?: (tab: DetailTab) => void;
   onClose: () => void;
 }
 
-type Tab = "info" | "reserve";
+type Tab = DetailTab;
 
-export function NodeDetail({ node, peerNodes, siteMap, reservationWindow, onClose }: Props) {
-  const [tab, setTab] = useState<Tab>("info");
+export function NodeDetail({ node, peerNodes, siteMap, reservationWindow, tab: controlledTab, onTabChange, onClose }: Props) {
+  const [ownTab, setOwnTab] = useState<Tab>("info");
+  const tab = controlledTab ?? ownTab;
+  const setTab = onTabChange ?? setOwnTab;
   const site = node ? siteMap.get(node.site_id) : null;
   const hideAvailability = node?.lease_mode === "flavor";
   const sourceUrl = node?.links?.find((link) => link.rel === "source")?.href;
@@ -24,7 +30,7 @@ export function NodeDetail({ node, peerNodes, siteMap, reservationWindow, onClos
   function handleOpenChange(open: boolean) {
     if (!open) {
       onClose();
-      setTab("info");
+      setOwnTab("info");
     }
   }
 

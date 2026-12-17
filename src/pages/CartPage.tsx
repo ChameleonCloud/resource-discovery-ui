@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
+import { discoveryReturnPath } from "../lib/discoveryReturn";
 import type { VmFlavor } from "../api/types";
 import type { CartItem } from "../hooks/useCart";
 import { useSiteMap } from "../hooks/useSites";
@@ -48,7 +49,7 @@ export function CartPage({ cart, onRemoveNode, onFlavorCountChange, onClear }: P
         <p className="text-2xl font-semibold text-grey-dark mb-3">Your cart is empty</p>
         <p className="text-grey mb-6">Select resources from the discovery page to reserve them.</p>
         <Link
-          to="/"
+          to={discoveryReturnPath()}
           className="inline-flex items-center gap-2 bg-brand-info text-white px-4 py-2 rounded-lg hover:bg-link-hover transition-colors text-sm font-medium"
         >
           ← Browse resources
@@ -72,7 +73,7 @@ export function CartPage({ cart, onRemoveNode, onFlavorCountChange, onClear }: P
         </div>
         <div className="flex flex-col items-end gap-1">
           <Link
-            to="/"
+            to={discoveryReturnPath()}
             className="text-sm text-brand-info hover:text-blue-600 transition-colors"
           >
             ← Continue browsing

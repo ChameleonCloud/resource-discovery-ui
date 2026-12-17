@@ -3,6 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import type { VmFlavor, Site } from "../api/types";
 import { ReservationSnippets, SpecRow } from "./ReservationSnippets";
 import type { ReservationWindow } from "./ReservationSnippets";
+import type { DetailTab } from "../lib/urlState";
 import { clamp } from "../lib/flavorFilters";
 
 interface Props {
@@ -14,18 +15,23 @@ interface Props {
   onCountChange: (count: number) => void;
   horizonUrl?: string;
   reservationWindow?: ReservationWindow | null;
+  /** Controlled tab; falls back to internal state when omitted. */
+  tab?: DetailTab;
+  onTabChange?: (tab: DetailTab) => void;
   onClose: () => void;
 }
 
-type Tab = "info" | "reserve";
+type Tab = DetailTab;
 
-export function FlavorDetail({ flavor, siteId, siteName, sites, count, onCountChange, horizonUrl, reservationWindow, onClose }: Props) {
-  const [tab, setTab] = useState<Tab>("info");
+export function FlavorDetail({ flavor, siteId, siteName, sites, count, onCountChange, horizonUrl, reservationWindow, tab: controlledTab, onTabChange, onClose }: Props) {
+  const [ownTab, setOwnTab] = useState<Tab>("info");
+  const tab = controlledTab ?? ownTab;
+  const setTab = onTabChange ?? setOwnTab;
 
   function handleOpenChange(open: boolean) {
     if (!open) {
       onClose();
-      setTab("info");
+      setOwnTab("info");
     }
   }
 
