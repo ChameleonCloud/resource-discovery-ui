@@ -27,7 +27,8 @@ import { FilterSidebar } from "../components/FilterSidebar";
 import { NodeCard } from "../components/NodeCard";
 import { NodeTypeCard } from "../components/NodeTypeCard";
 import { NodeDetail } from "../components/NodeDetail";
-import { FlavorCalendar } from "../components/FlavorCalendar";
+import type { FlavorCalendarPreset, FlavorCalendarWindow } from "../components/FlavorCalendar";
+import { FlavorCalendar, flavorPresetWindow } from "../components/FlavorCalendar";
 import { FlavorCard } from "../components/FlavorCard";
 import { FlavorDetail } from "../components/FlavorDetail";
 import { VmOnlyNodeCard } from "../components/VmOnlyNodeCard";
@@ -109,7 +110,11 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
   );
   const vmSiteChoice = params.get(PARAM.vmSite) ?? flavorRouteSiteId;
   const setVmSiteChoice = useCallback(
-    (siteId: string) => updateParams((p) => writeValue(p, PARAM.vmSite, siteId), { push: true }),
+    (siteId: string) => updateParams((p) => {
+      writeValue(p, PARAM.vmSite, siteId);
+      // Flavors belong to a site, so the calendar's flavor choice doesn't carry over.
+      p.delete(PARAM.flavorCalFlavor);
+    }, { push: true }),
     [updateParams],
   );
   const cardView = readEnum<CardView>(params, PARAM.cardView, ["individual", "type"], "individual");
@@ -138,6 +143,28 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
     writeValue(p, PARAM.calStart, isDefault ? null : formatLocalHour(w.start));
     writeValue(p, PARAM.calEnd, isDefault ? null : formatLocalHour(w.end));
   }), [updateParams]);
+  // Flavor calendar: a preset slides with the current time (7 days is the default and stays
+  // out of the URL); a hand-picked range is written as fixed start and end hours.
+  const flavorCalDays = readEnum(params, PARAM.flavorCalDays, ["1", "7", "30"], "7");
+  const flavorCalStartParam = params.get(PARAM.flavorCalStart);
+  const flavorCalEndParam = params.get(PARAM.flavorCalEnd);
+  const flavorCalendarWindow = useMemo<FlavorCalendarWindow>(() => {
+    const start = parseLocalHour(flavorCalStartParam);
+    const end = parseLocalHour(flavorCalEndParam);
+    return start && end
+      ? { preset: null, start, end }
+      : flavorPresetWindow(Number(flavorCalDays) as FlavorCalendarPreset);
+  }, [flavorCalDays, flavorCalStartParam, flavorCalEndParam]);
+  const setFlavorCalendarWindow = useCallback((w: FlavorCalendarWindow) => updateParams((p) => {
+    writeValue(p, PARAM.flavorCalDays, w.preset === null ? null : String(w.preset), "7");
+    writeValue(p, PARAM.flavorCalStart, w.preset === null ? formatLocalHour(w.start) : null);
+    writeValue(p, PARAM.flavorCalEnd, w.preset === null ? formatLocalHour(w.end) : null);
+  }), [updateParams]);
+  const flavorCalFlavorId = params.get(PARAM.flavorCalFlavor);
+  const setFlavorCalFlavorId = useCallback(
+    (id: string) => updateParams((p) => writeValue(p, PARAM.flavorCalFlavor, id)),
+    [updateParams],
+  );
   const [debouncedQuery, setDebouncedQuery] = useState(query);
 
   const isBmView = activeView === "bare-metal";
@@ -825,7 +852,15 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
               ) : vmSiteId && (
                 <>
                   <div className="bg-white border border-grey-light rounded-md p-6">
-                    <FlavorCalendar key={vmSiteId} siteId={vmSiteId} flavors={sortedFlavors} />
+                    <FlavorCalendar
+                      key={vmSiteId}
+                      siteId={vmSiteId}
+                      flavors={sortedFlavors}
+                      window={flavorCalendarWindow}
+                      onWindowChange={setFlavorCalendarWindow}
+                      flavorId={flavorCalFlavorId}
+                      onFlavorChange={setFlavorCalFlavorId}
+                    />
                   </div>
                   <div className="flex items-center gap-3 border-b border-grey-light py-1">
                     <div className="flex items-center gap-1.5 flex-wrap flex-1">

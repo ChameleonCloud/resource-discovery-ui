@@ -19,9 +19,26 @@ vi.mock("../../src/api/client", async (importOriginal) => ({
   fetchFlavorAvailability: vi.fn(() => new Promise(() => {})),
 }));
 
-vi.mock("../../src/components/FlavorCalendar", () => ({
-  FlavorCalendar: ({ siteId }: { siteId: string }) => <div>Flavor calendar for {siteId}</div>,
-}));
+vi.mock("../../src/components/FlavorCalendar", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/components/FlavorCalendar")>();
+  type Props = import("react").ComponentProps<typeof actual.FlavorCalendar>;
+  return {
+    ...actual,
+    FlavorCalendar: ({ siteId, window, onWindowChange, flavorId, onFlavorChange }: Props) => (
+      <div>
+        <div>Flavor calendar for {siteId}</div>
+        <output aria-label="Flavor calendar state">
+          {JSON.stringify({ preset: window?.preset, start: window?.start.toISOString(), end: window?.end.toISOString(), flavorId })}
+        </output>
+        <button onClick={() => onWindowChange?.(actual.flavorPresetWindow(30))}>Calendar: 30 days</button>
+        <button onClick={() => onWindowChange?.({ preset: null, start: new Date(2026, 11, 20, 8), end: new Date(2026, 11, 22, 18) })}>
+          Calendar: custom range
+        </button>
+        <button onClick={() => onFlavorChange?.("m1.large")}>Calendar: pick m1.large</button>
+      </div>
+    ),
+  };
+});
 
 function site(uid: string, name: string, site_class: string): Site {
   return { uid, name, site_class, description: "", location: "", web: "", latitude: 0, longitude: 0 };
@@ -377,5 +394,42 @@ describe("DiscoveryPage URL state", () => {
     await userEvent.click(screen.getByRole("button", { name: "Today" }));
     expect(currentUrl().searchParams.has("calStart")).toBe(false);
     expect(currentUrl().searchParams.get("cal")).toBe("day");
+  });
+
+  it("restores the flavor calendar's range and flavor from the URL", async () => {
+    mockApi({ tacc: [flavor("m1.tiny"), flavor("m1.large")] });
+    renderPage([], "", "/?view=vms&vm.calStart=2026-12-20T08&vm.calEnd=2026-12-22T18&vm.calFlavor=m1.large");
+
+    const state = JSON.parse((await screen.findByLabelText("Flavor calendar state")).textContent!);
+    expect(state).toEqual({
+      preset: null,
+      start: new Date(2026, 11, 20, 8).toISOString(),
+      end: new Date(2026, 11, 22, 18).toISOString(),
+      flavorId: "m1.large",
+    });
+  });
+
+  it("writes flavor calendar changes to the URL", async () => {
+    mockApi({ tacc: [flavor("m1.tiny"), flavor("m1.large")] });
+    renderPage([], "", "/?view=vms");
+    await userEvent.click(await screen.findByRole("button", { name: "Calendar: pick m1.large" }));
+    expect(currentUrl().searchParams.get("vm.calFlavor")).toBe("m1.large");
+
+    await userEvent.click(screen.getByRole("button", { name: "Calendar: custom range" }));
+    expect(currentUrl().searchParams.get("vm.calStart")).toBe("2026-12-20T08");
+    expect(currentUrl().searchParams.get("vm.calEnd")).toBe("2026-12-22T18");
+
+    await userEvent.click(screen.getByRole("button", { name: "Calendar: 30 days" }));
+    expect(currentUrl().searchParams.get("vm.calDays")).toBe("30");
+    expect(currentUrl().searchParams.has("vm.calStart")).toBe(false);
+  });
+
+  it("drops the flavor calendar's flavor when switching VM sites", async () => {
+    mockApi({ kvm: [flavor("m1.small")], tacc: [flavor("m1.large")] });
+    renderPage([], "", "/?view=vms&vmSite=tacc&vm.calFlavor=m1.large");
+    await userEvent.click(within(await screen.findByRole("tablist", { name: "Virtual machine sites" })).getByRole("tab", { name: "KVM@TACC" }));
+
+    expect(currentUrl().searchParams.get("vmSite")).toBe("kvm");
+    expect(currentUrl().searchParams.has("vm.calFlavor")).toBe(false);
   });
 });
