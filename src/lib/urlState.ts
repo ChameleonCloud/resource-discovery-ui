@@ -27,6 +27,10 @@ export const PARAM = {
   calView: "cal",
   calStart: "calStart",
   calEnd: "calEnd",
+  flavorCalDays: "vm.calDays",
+  flavorCalStart: "vm.calStart",
+  flavorCalEnd: "vm.calEnd",
+  flavorCalFlavor: "vm.calFlavor",
 } as const;
 
 /** Prefix for VM flavor filter params, which would otherwise collide with bare-metal ones (e.g. hasGpu). */
