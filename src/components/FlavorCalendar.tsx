@@ -21,7 +21,7 @@ const DAY_MS = 24 * HOUR_MS;
 const HOUR_INTERVALS = [HOUR_MS, 2 * HOUR_MS, 3 * HOUR_MS, 6 * HOUR_MS, 12 * HOUR_MS];
 const DAY_INTERVALS = [DAY_MS, 2 * DAY_MS, 3 * DAY_MS, 7 * DAY_MS, 14 * DAY_MS];
 
-function presetBtnClass(n: 1 | 7 | 30, activePreset: 1 | 7 | 30 | null): string {
+function presetBtnClass(n: FlavorCalendarPreset, activePreset: FlavorCalendarPreset | null): string {
   return `px-2 py-1 text-xs ${activePreset === n ? "bg-brand-info text-white" : "bg-white text-grey hover:bg-grey-lighter"}`;
 }
 
@@ -29,9 +29,30 @@ function tickAnchor(x: number, containerWidth: number): "start" | "middle" | "en
   return x <= SVG_PADDING.left + 24 ? "start" : x >= containerWidth - SVG_PADDING.right - 24 ? "end" : "middle";
 }
 
+export type FlavorCalendarPreset = 1 | 7 | 30;
+
+export interface FlavorCalendarWindow {
+  /** The preset button the range came from, or null for a hand-picked range. */
+  preset: FlavorCalendarPreset | null;
+  start: Date;
+  end: Date;
+}
+
+/** A preset's window: `days` days starting at the current hour. */
+export function flavorPresetWindow(days: FlavorCalendarPreset): FlavorCalendarWindow {
+  const start = truncateToHour();
+  return { preset: days, start, end: new Date(start.getTime() + days * DAY_MS) };
+}
+
 interface FlavorCalendarProps {
   siteId: string;
   flavors: VmFlavor[];
+  /** Controlled range; falls back to internal state when omitted. */
+  window?: FlavorCalendarWindow;
+  onWindowChange?: (w: FlavorCalendarWindow) => void;
+  /** Controlled flavor choice; falls back to internal state when omitted. */
+  flavorId?: string | null;
+  onFlavorChange?: (flavorId: string) => void;
 }
 
 function parseUTC(s: string): Date {
@@ -39,7 +60,9 @@ function parseUTC(s: string): Date {
 }
 
 
-export function FlavorCalendar({ siteId, flavors }: FlavorCalendarProps) {
+export function FlavorCalendar({
+  siteId, flavors, window: controlledWindow, onWindowChange, flavorId: controlledFlavorId, onFlavorChange,
+}: FlavorCalendarProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState(500);
 
@@ -51,17 +74,15 @@ export function FlavorCalendar({ siteId, flavors }: FlavorCalendarProps) {
     return () => obs.disconnect();
   }, []);
 
-  const [selectedFlavorId, setSelectedFlavorId] = useState<string | null>(
-    () => flavors[0]?.uid ?? null,
-  );
+  const [ownFlavorId, setOwnFlavorId] = useState<string | null>(() => flavors[0]?.uid ?? null);
+  const selectedFlavorId = controlledFlavorId !== undefined ? controlledFlavorId : ownFlavorId;
+  const setSelectedFlavorId = onFlavorChange ?? setOwnFlavorId;
+  // A flavor named in the URL that this site doesn't have (or that's filtered out) falls back to the first.
   const effectiveFlavorId =
     flavors.find((f) => f.uid === selectedFlavorId)?.uid ?? flavors[0]?.uid ?? null;
-  const [startDate, setStartDate] = useState<Date>(truncateToHour);
-  const [endDate, setEndDate] = useState<Date>(() => {
-    const d = truncateToHour();
-    return new Date(d.getTime() + 7 * 24 * 3600 * 1000);
-  });
-  const [preset, setPreset] = useState<1 | 7 | 30 | null>(7);
+  const [ownWindow, setOwnWindow] = useState<FlavorCalendarWindow>(() => flavorPresetWindow(7));
+  const { preset, start: startDate, end: endDate } = controlledWindow ?? ownWindow;
+  const setWindow = onWindowChange ?? setOwnWindow;
   const [hover, setHover] = useState<{
     svgX: number;
     clientX: number;
@@ -71,11 +92,8 @@ export function FlavorCalendar({ siteId, flavors }: FlavorCalendarProps) {
     total: number;
   } | null>(null);
 
-  function applyPreset(days: 1 | 7 | 30) {
-    const d = truncateToHour();
-    setStartDate(d);
-    setEndDate(new Date(d.getTime() + days * 24 * 3600 * 1000));
-    setPreset(days);
+  function applyPreset(days: FlavorCalendarPreset) {
+    setWindow(flavorPresetWindow(days));
   }
 
   function handleStartDateChange(dateStr: string) {
@@ -83,8 +101,7 @@ export function FlavorCalendar({ siteId, flavors }: FlavorCalendarProps) {
     const [y, mo, day] = dateStr.split("-").map(Number);
     const next = new Date(startDate);
     next.setFullYear(y, mo - 1, day);
-    setStartDate(next);
-    setPreset(null);
+    setWindow({ preset: null, start: next, end: endDate });
   }
 
   function handleStartHourChange(hourStr: string) {
@@ -92,8 +109,7 @@ export function FlavorCalendar({ siteId, flavors }: FlavorCalendarProps) {
     if (isNaN(h)) return;
     const next = new Date(startDate);
     next.setHours(Math.min(Math.max(0, h), 23), 0, 0, 0);
-    setStartDate(next);
-    setPreset(null);
+    setWindow({ preset: null, start: next, end: endDate });
   }
 
   function handleEndDateChange(dateStr: string) {
@@ -101,8 +117,7 @@ export function FlavorCalendar({ siteId, flavors }: FlavorCalendarProps) {
     const [y, mo, day] = dateStr.split("-").map(Number);
     const next = new Date(endDate);
     next.setFullYear(y, mo - 1, day);
-    setEndDate(next);
-    setPreset(null);
+    setWindow({ preset: null, start: startDate, end: next });
   }
 
   function handleEndHourChange(hourStr: string) {
@@ -110,8 +125,7 @@ export function FlavorCalendar({ siteId, flavors }: FlavorCalendarProps) {
     if (isNaN(h)) return;
     const next = new Date(endDate);
     next.setHours(Math.min(Math.max(0, h), 23), 0, 0, 0);
-    setEndDate(next);
-    setPreset(null);
+    setWindow({ preset: null, start: startDate, end: next });
   }
 
   const { data, isLoading, isError, error } = useFlavorAvailability(
@@ -208,6 +222,7 @@ export function FlavorCalendar({ siteId, flavors }: FlavorCalendarProps) {
           <span className="font-medium">Start</span>
           <input
             type="date"
+            aria-label="Start date"
             value={toDateInput(startDate)}
             onChange={(e) => handleStartDateChange(e.target.value)}
             className="border border-grey-light rounded px-1 py-0.5 text-xs"
@@ -216,6 +231,7 @@ export function FlavorCalendar({ siteId, flavors }: FlavorCalendarProps) {
             type="number"
             min={0}
             max={23}
+            aria-label="Start hour"
             value={startDate.getHours()}
             onChange={(e) => handleStartHourChange(e.target.value)}
             className="border border-grey-light rounded px-1 py-0.5 text-xs w-12"
@@ -227,6 +243,7 @@ export function FlavorCalendar({ siteId, flavors }: FlavorCalendarProps) {
           <span className="font-medium">End</span>
           <input
             type="date"
+            aria-label="End date"
             value={toDateInput(endDate)}
             onChange={(e) => handleEndDateChange(e.target.value)}
             className="border border-grey-light rounded px-1 py-0.5 text-xs"
@@ -235,6 +252,7 @@ export function FlavorCalendar({ siteId, flavors }: FlavorCalendarProps) {
             type="number"
             min={0}
             max={23}
+            aria-label="End hour"
             value={endDate.getHours()}
             onChange={(e) => handleEndHourChange(e.target.value)}
             className="border border-grey-light rounded px-1 py-0.5 text-xs w-12"
@@ -245,8 +263,9 @@ export function FlavorCalendar({ siteId, flavors }: FlavorCalendarProps) {
         <div className="flex items-center gap-1 text-xs text-grey-dark">
           <span className="font-medium">Flavor</span>
           <select
+            aria-label="Flavor"
             value={effectiveFlavorId ?? ""}
-            onChange={(e) => setSelectedFlavorId(e.target.value || null)}
+            onChange={(e) => e.target.value && setSelectedFlavorId(e.target.value)}
             className="border border-grey-light rounded px-1 py-0.5 text-xs"
           >
             {flavors.map((f) => (
