@@ -170,7 +170,10 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
   }, [filteredFlavors, sortKey]);
   const { data: vmSiteNodesData } = useNodeSearch({ site_id: vmSiteId }, KVM_ENABLED && !!vmSiteId);
   const vmOnlyNodes = useMemo(
-    () => (vmSiteNodesData?.items ?? []).filter((n) => n.site_id === vmSiteId && n.lease_mode === "flavor"),
+    () =>
+      (vmSiteNodesData?.items ?? [])
+        .filter((n) => n.site_id === vmSiteId && n.lease_mode === "flavor")
+        .sort(compareNodeNames),
     [vmSiteNodesData, vmSiteId],
   );
 
