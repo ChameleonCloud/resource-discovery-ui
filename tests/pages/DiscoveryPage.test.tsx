@@ -97,6 +97,16 @@ function mockNodeTypes() {
   vi.mocked(fetchNodeSearch).mockResolvedValue({ total: items.length, offset: 0, items });
 }
 
+function mockNodesInUuidOrder() {
+  mockApi({});
+  // The API returns nodes in uuid order, which has nothing to do with their names.
+  const items = ["uc-bm10", "uc-bm02", "uc-bm01"].map((name, i) => ({ ...node("uc", name, "baremetal"), uid: `${i}-uuid` }));
+  vi.mocked(fetchNodeSearch).mockResolvedValue({ total: items.length, offset: 0, items });
+  vi.mocked(fetchNodeAvailability).mockImplementation(async (site_id, cluster_id, node_id) => ({
+    node_id, cluster_id, site_id, last_updated: "", reservations: [],
+  }));
+}
+
 function CurrentUrl() {
   const { pathname, search } = useLocation();
   return <output aria-label="Current URL">{pathname + search}</output>;
@@ -289,6 +299,25 @@ describe("DiscoveryPage", () => {
 
     expect(await screen.findByRole("button", { name: "uc-bm01 at CHI@UC" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "tacc-bm01 at CHI@TACC" })).not.toBeInTheDocument();
+  });
+
+  it("lists node cards by name", async () => {
+    mockNodesInUuidOrder();
+    renderPage();
+    await screen.findByRole("button", { name: "uc-bm10 at CHI@UC" });
+
+    const cards = screen.getAllByRole("button", { name: /^uc-bm\d+ at CHI@UC$/ });
+    expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual(["uc-bm01 at CHI@UC", "uc-bm02 at CHI@UC", "uc-bm10 at CHI@UC"]);
+  });
+
+  it("lists nodes by name in the reservation calendar", async () => {
+    mockNodesInUuidOrder();
+    renderPage();
+    await screen.findByRole("button", { name: "uc-bm10 at CHI@UC" });
+    await userEvent.click(screen.getByRole("button", { name: "Reservation Calendar" }));
+
+    const rows = await screen.findAllByTitle(/^uc-bm\d+$/);
+    expect(rows.map((r) => r.getAttribute("title"))).toEqual(["uc-bm01", "uc-bm02", "uc-bm10"]);
   });
 
   it("offers the switch when the current VM site has no matching flavors", async () => {
