@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import type { SearchNodeItem, Reservation } from "../api/types";
 import { fetchNodeAvailability } from "../api/client";
@@ -10,7 +10,7 @@ const DAY_MS = 86400000;
 const HOUR_MS = 3600000;
 const LABEL_W = 200;
 
-type ViewMode = "month" | "week" | "day";
+export type ViewMode = "month" | "week" | "day";
 
 // Each view is a sliding window, not the calendar week or month: week and month
 // show whole days starting today, and day shows the next 24 hours.
@@ -41,6 +41,23 @@ function windowStart(anchor: Date, mode: ViewMode): Date {
   if (mode !== "day") return day;
   const nowHour = truncateToHour();
   return day.getTime() === startOfDay(nowHour).getTime() ? nowHour : anchor;
+}
+
+export interface CalendarWindow {
+  mode: ViewMode;
+  start: Date;
+  end: Date;
+}
+
+/** The window a view shows by default: the one "Today" returns to. */
+export function defaultCalendarWindow(mode: ViewMode): CalendarWindow {
+  const start = windowStart(new Date(), mode);
+  return { mode, start, end: addDays(start, VIEW_DAYS[mode]) };
+}
+
+export function isDefaultCalendarWindow(w: CalendarWindow): boolean {
+  const d = defaultCalendarWindow(w.mode);
+  return d.start.getTime() === w.start.getTime() && d.end.getTime() === w.end.getTime();
 }
 
 interface DaySegment {
@@ -94,24 +111,28 @@ interface Props {
   groupBy: "type" | "individual";
   onNodeClick?: (node: SearchNodeItem) => void;
   staleSiteIds?: Set<string>;
+  /** Controlled view and date range; falls back to internal state when omitted. */
+  window?: CalendarWindow;
+  onWindowChange?: (w: CalendarWindow) => void;
 }
 
-export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, staleSiteIds }: Props) {
-  const [viewMode, setViewMode] = useState<ViewMode>("week");
-  const [startDate, setStartDate] = useState<Date>(() => windowStart(new Date(), "week"));
-  const [endDate, setEndDate] = useState<Date>(() => addDays(windowStart(new Date(), "week"), VIEW_DAYS.week));
+export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, staleSiteIds, window: controlledWindow, onWindowChange }: Props) {
+  const [ownWindow, setOwnWindow] = useState<CalendarWindow>(() => defaultCalendarWindow("week"));
+  const { mode: viewMode, start: startDate, end: endDate } = controlledWindow ?? ownWindow;
+  const setWindow = onWindowChange ?? setOwnWindow;
   const [tooltip, setTooltip] = useState<string | null>(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
-  const containerRef = useRef<HTMLDivElement>(null);
+  // State, not a ref: the container only mounts once there are nodes, which may be after
+  // the first render (e.g. a bookmarked calendar URL), so the observer must follow it.
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(800);
 
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+    if (!container) return;
     const obs = new ResizeObserver(([entry]) => setContainerWidth(entry.contentRect.width));
-    obs.observe(el);
+    obs.observe(container);
     return () => obs.disconnect();
-  }, []);
+  }, [container]);
 
   const rangeMs = Math.max(endDate.getTime() - startDate.getTime(), HOUR_MS);
 
@@ -128,22 +149,17 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
   // Switching views stays on the same day rather than jumping to the start of a
   // calendar week or month.
   function changeViewMode(mode: ViewMode) {
-    setViewMode(mode);
     const start = windowStart(startDate, mode);
-    setStartDate(start);
-    setEndDate(addDays(start, VIEW_DAYS[mode]));
+    setWindow({ mode, start, end: addDays(start, VIEW_DAYS[mode]) });
   }
 
   function shiftDates(dir: 1 | -1) {
     const days = dir * VIEW_DAYS[viewMode];
-    setStartDate((d) => addDays(d, days));
-    setEndDate((d) => addDays(d, days));
+    setWindow({ mode: viewMode, start: addDays(startDate, days), end: addDays(endDate, days) });
   }
 
   function goToToday() {
-    const start = windowStart(new Date(), viewMode);
-    setStartDate(start);
-    setEndDate(addDays(start, VIEW_DAYS[viewMode]));
+    setWindow(defaultCalendarWindow(viewMode));
   }
 
   function handleStartChange(dateStr: string) {
@@ -151,7 +167,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
     const [y, mo, d] = dateStr.split("-").map(Number);
     const next = new Date(startDate);
     next.setFullYear(y, mo - 1, d);
-    setStartDate(next);
+    setWindow({ mode: viewMode, start: next, end: endDate });
   }
 
   function handleEndChange(dateStr: string) {
@@ -159,7 +175,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
     const [y, mo, d] = dateStr.split("-").map(Number);
     const next = new Date(endDate);
     next.setFullYear(y, mo - 1, d);
-    setEndDate(next);
+    setWindow({ mode: viewMode, start: startDate, end: next });
   }
 
   function handleStartHourChange(hourStr: string) {
@@ -167,7 +183,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
     if (isNaN(h)) return;
     const next = new Date(startDate);
     next.setHours(Math.min(Math.max(0, h), 23), 0, 0, 0);
-    setStartDate(next);
+    setWindow({ mode: viewMode, start: next, end: endDate });
   }
 
   function handleEndHourChange(hourStr: string) {
@@ -175,7 +191,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
     if (isNaN(h)) return;
     const next = new Date(endDate);
     next.setHours(Math.min(Math.max(0, h), 23), 0, 0, 0);
-    setEndDate(next);
+    setWindow({ mode: viewMode, start: startDate, end: next });
   }
 
   const queries = useQueries({
@@ -248,7 +264,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
   }
 
   return (
-    <div className="relative" ref={containerRef}>
+    <div className="relative" ref={setContainer}>
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <div className="flex rounded border border-grey-light overflow-hidden text-xs flex-shrink-0">
           {(["month", "week", "day"] as const).map((mode) => (

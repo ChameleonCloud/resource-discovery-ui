@@ -1,5 +1,5 @@
-import { useState, useMemo, useCallback, useEffect, useRef } from "react";
-import { Link, useMatch, useNavigate } from "react-router-dom";
+import { useState, useMemo, useCallback, useEffect } from "react";
+import { Link, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import type { SearchNodeItem, VmFlavor } from "../api/types";
 import type { CartItem } from "../hooks/useCart";
@@ -8,6 +8,12 @@ import type { FilterState } from "../lib/filters";
 import { DEFAULT_FILTERS, applyFilters, applyTextQuery, getActiveFilterChips } from "../lib/filters";
 import type { FlavorFilterState } from "../lib/flavorFilters";
 import { DEFAULT_FLAVOR_FILTERS, applyFlavorFilters, getActiveFlavorFilterChips } from "../lib/flavorFilters";
+import type { AvailTab, CardView, DetailTab, DiscoveryView, SortKey } from "../lib/urlState";
+import {
+  PARAM, formatLocalHour, parseLocalHour, readEnum, readFilters, readFlavorFilters, writeFilters, writeFlavorFilters, writeSet, writeValue,
+} from "../lib/urlState";
+import { useUrlParams } from "../hooks/useUrlParams";
+import { rememberDiscoverySearch } from "../lib/discoveryReturn";
 import { useNodeSearch } from "../hooks/useNodeSearch";
 import { useSelectedNode, nodePath } from "../hooks/useSelectedNode";
 import { useSelectedFlavor, flavorPath, FLAVOR_ROUTE } from "../hooks/useSelectedFlavor";
@@ -22,15 +28,15 @@ import { FilterSidebar } from "../components/FilterSidebar";
 import { NodeCard } from "../components/NodeCard";
 import { NodeTypeCard } from "../components/NodeTypeCard";
 import { NodeDetail } from "../components/NodeDetail";
-import { FlavorCalendar } from "../components/FlavorCalendar";
+import type { FlavorCalendarPreset, FlavorCalendarWindow } from "../components/FlavorCalendar";
+import { FlavorCalendar, flavorPresetWindow } from "../components/FlavorCalendar";
 import { FlavorCard } from "../components/FlavorCard";
 import { FlavorDetail } from "../components/FlavorDetail";
 import { VmOnlyNodeCard } from "../components/VmOnlyNodeCard";
 import { NoticeBar } from "../components/NoticeBar";
 import { SiteAvailabilityBars } from "../components/SiteAvailabilityBars";
-import { ReservationCalendar } from "../components/ReservationCalendar";
-
-type SortKey = "default" | "ram-asc" | "ram-desc" | "alphabetical";
+import type { CalendarWindow, ViewMode as CalendarViewMode } from "../components/ReservationCalendar";
+import { ReservationCalendar, defaultCalendarWindow, isDefaultCalendarWindow } from "../components/ReservationCalendar";
 
 const SEVEN_DAYS_MS = 7 * 24 * 3600 * 1000;
 
@@ -52,6 +58,10 @@ function buildAvailabilityParams(f: Pick<FilterState, "availabilityWindow" | "cu
   return { start: now.toISOString(), end: end.toISOString() };
 }
 
+function sameSet<T>(a: Set<T>, b: Set<T>): boolean {
+  return a.size === b.size && [...a].every((v) => b.has(v));
+}
+
 const MAX_ID_IN_MESSAGE = 64;
 
 /** Quotes an identifier from the URL for display, clipped to a readable length. */
@@ -71,19 +81,92 @@ interface Props {
 }
 
 export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlavorCountChange, onClearCart, onFiltersSummaryChange, searchEnterSignal }: Props) {
-  const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
-  const [flavorFilters, setFlavorFilters] = useState<FlavorFilterState>(DEFAULT_FLAVOR_FILTERS);
-  const [chipSelections, setChipSelections] = useState<Set<string>>(new Set());
-  const [selectedSites, setSelectedSites] = useState<Set<string>>(new Set());
-  const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [sortKey, setSortKey] = useState<SortKey>("default");
-  const [availTab, setAvailTab] = useState<"now" | "timeline">("now");
+  const [params, updateParams] = useUrlParams();
+  const location = useLocation();
   const flavorRouteSiteId = useMatch(FLAVOR_ROUTE)?.params.siteId;
-  const [activeView, setActiveView] = useState<"bare-metal" | "vms">(
-    KVM_ENABLED && flavorRouteSiteId ? "vms" : "bare-metal",
+
+  const filters = useMemo(() => readFilters(params), [params]);
+  const setFilters = useCallback((f: FilterState) => updateParams((p) => writeFilters(p, f)), [updateParams]);
+  const flavorFilters = useMemo(() => readFlavorFilters(params), [params]);
+  const setFlavorFilters = useCallback(
+    (f: FlavorFilterState) => updateParams((p) => writeFlavorFilters(p, f)),
+    [updateParams],
   );
-  const [vmSiteChoice, setVmSiteChoice] = useState(flavorRouteSiteId);
-  const [cardView, setCardView] = useState<"individual" | "type">("individual");
+  const chipSelectionsKey = params.getAll(PARAM.nodeTypes).join("\n");
+  const chipSelections = useMemo(
+    () => new Set(chipSelectionsKey.split("\n").filter(Boolean)),
+    [chipSelectionsKey],
+  );
+  const setChipSelections = useCallback(
+    (next: Set<string>) => updateParams((p) => writeSet(p, PARAM.nodeTypes, next.size ? next : undefined)),
+    [updateParams],
+  );
+  const sortKey = readEnum<SortKey>(params, PARAM.sort, ["default", "ram-asc", "ram-desc", "alphabetical"], "default");
+  const setSortKey = useCallback((s: SortKey) => updateParams((p) => writeValue(p, PARAM.sort, s, "default")), [updateParams]);
+  const availTab = readEnum<AvailTab>(params, PARAM.availTab, ["now", "timeline"], "now");
+  const setAvailTab = useCallback((t: AvailTab) => updateParams((p) => writeValue(p, PARAM.availTab, t, "now")), [updateParams]);
+  // A flavor link opened without `view` (e.g. bookmarked) still shows the VM view behind the panel.
+  const activeView = readEnum<DiscoveryView>(
+    params, PARAM.view, ["bare-metal", "vms"], KVM_ENABLED && flavorRouteSiteId ? "vms" : "bare-metal",
+  );
+  const vmSiteChoice = params.get(PARAM.vmSite) ?? flavorRouteSiteId;
+  const setVmSiteChoice = useCallback(
+    (siteId: string) => updateParams((p) => {
+      writeValue(p, PARAM.vmSite, siteId);
+      // Flavors belong to a site, so the calendar's flavor choice doesn't carry over.
+      p.delete(PARAM.flavorCalFlavor);
+    }, { push: true }),
+    [updateParams],
+  );
+  const cardView = readEnum<CardView>(params, PARAM.cardView, ["individual", "type"], "individual");
+  const setCardView = useCallback(
+    (v: CardView) => updateParams((p) => writeValue(p, PARAM.cardView, v, "individual")),
+    [updateParams],
+  );
+  const detailTab = readEnum<DetailTab>(params, PARAM.detailTab, ["info", "reserve"], "info");
+  const setDetailTab = useCallback(
+    (t: DetailTab) => updateParams((p) => writeValue(p, PARAM.detailTab, t, "info")),
+    [updateParams],
+  );
+  // The calendar's range is only written once it moves off the default, so a bookmark
+  // without one keeps sliding with the current time.
+  const calMode = readEnum<CalendarViewMode>(params, PARAM.calView, ["month", "week", "day"], "week");
+  const calStartParam = params.get(PARAM.calStart);
+  const calEndParam = params.get(PARAM.calEnd);
+  const calendarWindow = useMemo<CalendarWindow>(() => {
+    const start = parseLocalHour(calStartParam);
+    const end = parseLocalHour(calEndParam);
+    return start && end ? { mode: calMode, start, end } : defaultCalendarWindow(calMode);
+  }, [calMode, calStartParam, calEndParam]);
+  const setCalendarWindow = useCallback((w: CalendarWindow) => updateParams((p) => {
+    writeValue(p, PARAM.calView, w.mode, "week");
+    const isDefault = isDefaultCalendarWindow(w);
+    writeValue(p, PARAM.calStart, isDefault ? null : formatLocalHour(w.start));
+    writeValue(p, PARAM.calEnd, isDefault ? null : formatLocalHour(w.end));
+  }), [updateParams]);
+  // Flavor calendar: a preset slides with the current time (7 days is the default and stays
+  // out of the URL); a hand-picked range is written as fixed start and end hours.
+  const flavorCalDays = readEnum(params, PARAM.flavorCalDays, ["1", "7", "30"], "7");
+  const flavorCalStartParam = params.get(PARAM.flavorCalStart);
+  const flavorCalEndParam = params.get(PARAM.flavorCalEnd);
+  const flavorCalendarWindow = useMemo<FlavorCalendarWindow>(() => {
+    const start = parseLocalHour(flavorCalStartParam);
+    const end = parseLocalHour(flavorCalEndParam);
+    return start && end
+      ? { preset: null, start, end }
+      : flavorPresetWindow(Number(flavorCalDays) as FlavorCalendarPreset);
+  }, [flavorCalDays, flavorCalStartParam, flavorCalEndParam]);
+  const setFlavorCalendarWindow = useCallback((w: FlavorCalendarWindow) => updateParams((p) => {
+    writeValue(p, PARAM.flavorCalDays, w.preset === null ? null : String(w.preset), "7");
+    writeValue(p, PARAM.flavorCalStart, w.preset === null ? formatLocalHour(w.start) : null);
+    writeValue(p, PARAM.flavorCalEnd, w.preset === null ? formatLocalHour(w.end) : null);
+  }), [updateParams]);
+  const flavorCalFlavorId = params.get(PARAM.flavorCalFlavor);
+  const setFlavorCalFlavorId = useCallback(
+    (id: string) => updateParams((p) => writeValue(p, PARAM.flavorCalFlavor, id)),
+    [updateParams],
+  );
+  const [debouncedQuery, setDebouncedQuery] = useState(query);
 
   const isBmView = activeView === "bare-metal";
   const isVmView = KVM_ENABLED && activeView === "vms";
@@ -186,10 +269,22 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
     routeFlavorQuery?.data?.items ?? [],
     !!routeFlavorQuery?.data,
   );
-  const openNode = useCallback((node: SearchNodeItem) => navigate(nodePath(node)), [navigate]);
-  const closeNode = useCallback(() => navigate("/"), [navigate]);
-  const openFlavor = useCallback((siteId: string, flavor: VmFlavor) => navigate(flavorPath(siteId, flavor)), [navigate]);
-  const closeFlavor = useCallback(() => navigate("/"), [navigate]);
+  // Detail panels are path segments; the list's query string rides along so closing returns to the same view.
+  const goTo = useCallback((pathname: string, edit?: (p: URLSearchParams) => void, replace = false) => {
+    const p = new URLSearchParams(location.search);
+    p.delete(PARAM.detailTab);
+    edit?.(p);
+    const search = p.toString();
+    navigate({ pathname, search: search ? `?${search}` : "" }, { replace });
+  }, [navigate, location.search]);
+  const openNode = useCallback((node: SearchNodeItem) => goTo(nodePath(node)), [goTo]);
+  const closeNode = useCallback(() => goTo("/"), [goTo]);
+  const openFlavor = useCallback((siteId: string, flavor: VmFlavor) => goTo(flavorPath(siteId, flavor)), [goTo]);
+  const closeFlavor = useCallback(() => goTo("/", (p) => {
+    // Keep showing the VM site behind the panel, even if the URL only named it in the path.
+    p.set(PARAM.view, "vms");
+    if (!p.has(PARAM.vmSite) && flavorRouteSiteId) p.set(PARAM.vmSite, flavorRouteSiteId);
+  }), [goTo, flavorRouteSiteId]);
 
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -207,8 +302,12 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
   useEffect(() => {
     if (!missingMessage) return;
     setNotice(missingMessage);
-    navigate("/", { replace: true });
-  }, [missingMessage, navigate]);
+    goTo("/", undefined, true);
+  }, [missingMessage, goTo]);
+
+  useEffect(() => {
+    rememberDiscoverySearch(location.search);
+  }, [location.search]);
 
   const queryClient = useQueryClient();
   useEffect(() => {
@@ -232,12 +331,17 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
   }, [cart]);
   const totalSelected = useMemo(() => cartItemCount(cart), [cart]);
 
-  const sitesInitialized = useRef(false);
-  useEffect(() => {
-    if (sites.length === 0 || sitesInitialized.current) return;
-    sitesInitialized.current = true;
-    setSelectedSites(new Set(sites.filter((s) => isCoreSite(s.uid)).map((s) => s.uid)));
-  }, [sites]);
+  // Absent from the URL means the default: the core sites.
+  const sitesKey = params.has(PARAM.sites) ? params.getAll(PARAM.sites).join("\n") : null;
+  const defaultSites = useMemo(() => new Set(sites.filter((s) => isCoreSite(s.uid)).map((s) => s.uid)), [sites]);
+  const selectedSites = useMemo(
+    () => (sitesKey === null ? defaultSites : new Set(sitesKey.split("\n").filter(Boolean))),
+    [sitesKey, defaultSites],
+  );
+  const setSelectedSites = useCallback(
+    (next: Set<string>) => updateParams((p) => writeSet(p, PARAM.sites, sameSet(next, defaultSites) ? undefined : next)),
+    [updateParams, defaultSites],
+  );
 
   const [siteOrder, setSiteOrder] = useState<string[]>([]);
   useEffect(() => {
@@ -383,26 +487,22 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
   );
 
   const handleRemoveNodeTypeChip = useCallback((nodeType: string) => {
-    setChipSelections((prev) => {
-      const next = new Set(prev);
-      for (const key of next) {
-        if (key.split(":")[1] === nodeType) next.delete(key);
-      }
-      return next;
-    });
-  }, []);
+    const next = new Set(chipSelections);
+    for (const key of next) {
+      if (key.split(":")[1] === nodeType) next.delete(key);
+    }
+    setChipSelections(next);
+  }, [chipSelections, setChipSelections]);
 
   const handleNodeTypeToggle = useCallback((nodeType: string) => {
     if (selectedNodeTypeChips.includes(nodeType)) {
       handleRemoveNodeTypeChip(nodeType);
       return;
     }
-    setChipSelections((prev) => {
-      const next = new Set(prev);
-      for (const id of siteIds) next.add(`${id}:${nodeType}`);
-      return next;
-    });
-  }, [selectedNodeTypeChips, handleRemoveNodeTypeChip, siteIds]);
+    const next = new Set(chipSelections);
+    for (const id of siteIds) next.add(`${id}:${nodeType}`);
+    setChipSelections(next);
+  }, [selectedNodeTypeChips, handleRemoveNodeTypeChip, siteIds, chipSelections, setChipSelections]);
 
   const handleNodeTypeQuantityChange = useCallback((nodes: SearchNodeItem[], count: number) => {
     const inCart = nodes.filter((n) => cartIds.has(n.uid));
@@ -466,34 +566,34 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
   }, [searchEnterSignal, query]);
 
   const handleResetBm = useCallback(() => {
-    setFilters(DEFAULT_FILTERS);
-    setChipSelections(new Set());
-    setSelectedSites(new Set(sites.filter((s) => isCoreSite(s.uid)).map((s) => s.uid)));
-  }, [sites]);
+    updateParams((p) => {
+      writeFilters(p, DEFAULT_FILTERS);
+      writeSet(p, PARAM.nodeTypes, undefined);
+      writeSet(p, PARAM.sites, undefined);
+    });
+  }, [updateParams]);
 
-  const handleViewChange = useCallback((view: "bare-metal" | "vms") => {
-    setActiveView(view);
-    setSortKey("default");
-  }, []);
+  const handleViewChange = useCallback((view: DiscoveryView) => {
+    updateParams((p) => {
+      writeValue(p, PARAM.view, view, "bare-metal");
+      p.delete(PARAM.sort);
+    }, { push: true });
+  }, [updateParams]);
 
   const handleSiteToggle = useCallback((siteId: string) => {
-    setSelectedSites((prev) => {
-      const next = new Set(prev);
-      if (next.has(siteId)) next.delete(siteId);
-      else next.add(siteId);
-      return next;
-    });
-  }, []);
+    const next = new Set(selectedSites);
+    if (next.has(siteId)) next.delete(siteId);
+    else next.add(siteId);
+    setSelectedSites(next);
+  }, [selectedSites, setSelectedSites]);
 
   const handleAvailabilityFilter = useCallback((siteId: string, nodeType: string) => {
     const key = `${siteId}:${nodeType}`;
-    setChipSelections((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }, []);
+    const next = new Set(chipSelections);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setChipSelections(next);
+  }, [chipSelections, setChipSelections]);
 
   const vmViewSwitchers = debouncedQuery.trim() && (
     <>
@@ -600,7 +700,7 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
                   />
                 ) : (
                   <div className="px-6 py-3">
-                    <ReservationCalendar nodes={filtered} siteMap={siteMap} groupBy={cardView === "type" ? "type" : "individual"} onNodeClick={openNode} staleSiteIds={staleSiteIds} />
+                    <ReservationCalendar nodes={filtered} siteMap={siteMap} groupBy={cardView === "type" ? "type" : "individual"} onNodeClick={openNode} staleSiteIds={staleSiteIds} window={calendarWindow} onWindowChange={setCalendarWindow} />
                   </div>
                 )}
               </div>
@@ -752,7 +852,15 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
               ) : vmSiteId && (
                 <>
                   <div className="bg-white border border-grey-light rounded-md p-6">
-                    <FlavorCalendar key={vmSiteId} siteId={vmSiteId} flavors={sortedFlavors} />
+                    <FlavorCalendar
+                      key={vmSiteId}
+                      siteId={vmSiteId}
+                      flavors={sortedFlavors}
+                      window={flavorCalendarWindow}
+                      onWindowChange={setFlavorCalendarWindow}
+                      flavorId={flavorCalFlavorId}
+                      onFlavorChange={setFlavorCalFlavorId}
+                    />
                   </div>
                   <div className="flex items-center gap-3 border-b border-grey-light py-1">
                     <div className="flex items-center gap-1.5 flex-wrap flex-1">
@@ -839,6 +947,8 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
         peerNodes={peerNodes}
         siteMap={siteMap}
         reservationWindow={reservationWindow}
+        tab={detailTab}
+        onTabChange={setDetailTab}
         onClose={closeNode}
       />
 
@@ -852,6 +962,8 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
           onCountChange={(count) => selectedFlavor && onFlavorCountChange(selectedFlavor, flavorTarget.siteId, count)}
           horizonUrl={siteMap.get(flavorTarget.siteId)?.web}
           reservationWindow={reservationWindow}
+          tab={detailTab}
+          onTabChange={setDetailTab}
           onClose={closeFlavor}
         />
       )}
