@@ -3,6 +3,7 @@ import { useQueries } from "@tanstack/react-query";
 import type { SearchNodeItem, Reservation } from "../api/types";
 import { fetchNodeAvailability } from "../api/client";
 import { toDateInput, truncateToHour } from "../lib/dateUtils";
+import { RESERVATION_PALETTE, assignReservationColors, reservationKey } from "../lib/reservationColors";
 
 const DAY_MS = 86400000;
 const HOUR_MS = 3600000;
@@ -74,7 +75,17 @@ interface Bar {
   width: number;
   start: Date;
   end: Date;
+  color: string;
 }
+
+// Wide bars give up a pixel on each side so back-to-back reservations show a gap.
+function barStyle(b: Bar) {
+  const box = b.width >= 6 ? { left: b.left + 1, width: b.width - 2 } : { left: b.left, width: Math.max(b.width, 2) };
+  return { ...box, backgroundColor: b.color };
+}
+
+// Keeps the blue now-line visible where it crosses a blue bar.
+const NOW_LINE_HALO = "0 0 0 1px rgba(255, 255, 255, 0.85)";
 
 interface Props {
   nodes: SearchNodeItem[];
@@ -202,6 +213,18 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
   const now = new Date();
   const nowFrac = now >= startDate && now < endDate ? (now.getTime() - startDate.getTime()) / rangeMs : null;
 
+  // Colored from every loaded reservation rather than just the visible window, so
+  // colors don't reshuffle as the window moves.
+  const reservationColors = useMemo(
+    () =>
+      assignReservationColors(
+        groups.flatMap(({ groupNodes }) =>
+          groupNodes.map((n) => ({ uid: n.uid, reservations: nodeReservations.get(n.uid) ?? [] })),
+        ),
+      ),
+    [groups, nodeReservations],
+  );
+
   function computeBars(uid: string): Bar[] {
     const reservations = nodeReservations.get(uid) ?? [];
     return reservations
@@ -213,7 +236,8 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
         if (clampedEnd <= clampedStart) return null;
         const left = ((clampedStart - startDate.getTime()) / rangeMs) * trackWidth;
         const width = ((clampedEnd - clampedStart) / rangeMs) * trackWidth;
-        return { left, width, start: new Date(resStart), end: new Date(resEnd) };
+        const color = reservationColors.get(reservationKey(uid, r)) ?? RESERVATION_PALETTE[0];
+        return { left, width, start: new Date(resStart), end: new Date(resEnd), color };
       })
       .filter((b): b is Bar => b !== null);
   }
@@ -373,8 +397,9 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
                     computeBars(node.uid).map((b, i) => (
                       <div
                         key={`${node.uid}-${i}`}
-                        className="absolute bg-brand-danger/80 rounded-sm cursor-default"
-                        style={{ left: b.left, width: Math.max(b.width, 2), top: idx * subRowH, height: subRowH - 1 }}
+                        data-testid="reservation-bar"
+                        className="absolute rounded-sm cursor-default"
+                        style={{ ...barStyle(b), top: idx * subRowH, height: subRowH - 1 }}
                         onMouseEnter={(e) => {
                           setTooltipPos({ x: e.clientX, y: e.clientY });
                           const fmt = (d: Date) =>
@@ -387,7 +412,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
                     )),
                   )}
                   {nowFrac !== null && (
-                    <div data-testid="now-line" className="absolute top-0 bottom-0 w-px bg-brand-info" style={{ left: nowFrac * trackWidth }} />
+                    <div data-testid="now-line" className="absolute top-0 bottom-0 w-px bg-brand-info" style={{ left: nowFrac * trackWidth, boxShadow: NOW_LINE_HALO }} />
                   )}
                 </div>
               </div>
@@ -420,8 +445,9 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
                     {bars.map((b, i) => (
                       <div
                         key={i}
-                        className="absolute top-0 bottom-0 bg-brand-danger/80 rounded cursor-default"
-                        style={{ left: b.left, width: Math.max(b.width, 2) }}
+                        data-testid="reservation-bar"
+                        className="absolute top-0 bottom-0 rounded cursor-default"
+                        style={barStyle(b)}
                         onMouseEnter={(e) => {
                           setTooltipPos({ x: e.clientX, y: e.clientY });
                           const fmt = (d: Date) =>
@@ -433,7 +459,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
                       />
                     ))}
                     {nowFrac !== null && (
-                      <div data-testid="now-line" className="absolute top-0 bottom-0 w-px bg-brand-info" style={{ left: nowFrac * trackWidth }} />
+                      <div data-testid="now-line" className="absolute top-0 bottom-0 w-px bg-brand-info" style={{ left: nowFrac * trackWidth, boxShadow: NOW_LINE_HALO }} />
                     )}
                   </div>
                 </div>
@@ -446,7 +472,12 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
       {tooltip && (
         <div
           className="fixed z-50 bg-grey-dark text-white text-xs rounded px-2 py-1 pointer-events-none shadow-lg whitespace-nowrap"
-          style={{ left: tooltipPos.x + 12, top: tooltipPos.y - 8 }}
+          // On the right half of the window, open toward the left so it isn't cut off.
+          style={
+            tooltipPos.x > window.innerWidth / 2
+              ? { right: window.innerWidth - tooltipPos.x + 12, top: tooltipPos.y - 8 }
+              : { left: tooltipPos.x + 12, top: tooltipPos.y - 8 }
+          }
         >
           {tooltip}
         </div>
