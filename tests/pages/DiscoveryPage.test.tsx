@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -79,6 +79,16 @@ function mockNodeTypes() {
   vi.mocked(fetchNodeSearch).mockResolvedValue({ total: items.length, offset: 0, items });
 }
 
+function mockNodesInUuidOrder() {
+  mockApi({});
+  // The API returns nodes in uuid order, which has nothing to do with their names.
+  const items = ["uc-bm10", "uc-bm02", "uc-bm01"].map((name, i) => ({ ...node("uc", name, "baremetal"), uid: `${i}-uuid` }));
+  vi.mocked(fetchNodeSearch).mockResolvedValue({ total: items.length, offset: 0, items });
+  vi.mocked(fetchNodeAvailability).mockImplementation(async (site_id, cluster_id, node_id) => ({
+    node_id, cluster_id, site_id, last_updated: "", reservations: [],
+  }));
+}
+
 function renderPage(cart: CartItem[] = [], query = "") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -96,6 +106,14 @@ function renderPage(cart: CartItem[] = [], query = "") {
     </QueryClientProvider>,
   );
 }
+
+beforeAll(() => {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+    unobserve() {}
+  };
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -245,6 +263,25 @@ describe("DiscoveryPage", () => {
 
     expect(await screen.findByRole("button", { name: "uc-bm01 at CHI@UC" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "tacc-bm01 at CHI@TACC" })).not.toBeInTheDocument();
+  });
+
+  it("lists node cards by name", async () => {
+    mockNodesInUuidOrder();
+    renderPage();
+    await screen.findByRole("button", { name: "uc-bm10 at CHI@UC" });
+
+    const cards = screen.getAllByRole("button", { name: /^uc-bm\d+ at CHI@UC$/ });
+    expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual(["uc-bm01 at CHI@UC", "uc-bm02 at CHI@UC", "uc-bm10 at CHI@UC"]);
+  });
+
+  it("lists nodes by name in the reservation calendar", async () => {
+    mockNodesInUuidOrder();
+    renderPage();
+    await screen.findByRole("button", { name: "uc-bm10 at CHI@UC" });
+    await userEvent.click(screen.getByRole("button", { name: "Reservation Calendar" }));
+
+    const rows = await screen.findAllByTitle(/^uc-bm\d+$/);
+    expect(rows.map((r) => r.getAttribute("title"))).toEqual(["uc-bm01", "uc-bm02", "uc-bm10"]);
   });
 
   it("offers the switch when the current VM site has no matching flavors", async () => {
