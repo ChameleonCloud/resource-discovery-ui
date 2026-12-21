@@ -17,6 +17,7 @@ import { truncateToHour } from "../lib/dateUtils";
 import { isCoreSite, KVM_ENABLED } from "../lib/sites";
 import { fetchSiteAvailabilityStatus, fetchNodeAvailability, fetchFlavorAvailability, fetchSiteFlavors } from "../api/client";
 import { findNextAvailableWindow } from "../lib/availability";
+import { compareNodeNames } from "../lib/nodeSort";
 import { FilterSidebar } from "../components/FilterSidebar";
 import { NodeCard } from "../components/NodeCard";
 import { NodeTypeCard } from "../components/NodeTypeCard";
@@ -169,7 +170,10 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
   }, [filteredFlavors, sortKey]);
   const { data: vmSiteNodesData } = useNodeSearch({ site_id: vmSiteId }, KVM_ENABLED && !!vmSiteId);
   const vmOnlyNodes = useMemo(
-    () => (vmSiteNodesData?.items ?? []).filter((n) => n.site_id === vmSiteId && n.lease_mode === "flavor"),
+    () =>
+      (vmSiteNodesData?.items ?? [])
+        .filter((n) => n.site_id === vmSiteId && n.lease_mode === "flavor")
+        .sort(compareNodeNames),
     [vmSiteNodesData, vmSiteId],
   );
 
@@ -339,24 +343,20 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
         if (byAvail !== 0) return byAvail;
         const byCount = (counts.get(b.node_type) ?? 0) - (counts.get(a.node_type) ?? 0);
         if (byCount !== 0) return byCount;
-        return a.node_type.localeCompare(b.node_type);
+        return a.node_type.localeCompare(b.node_type) || compareNodeNames(a, b);
       });
     }
     if (sortKey === "ram-asc") {
       return arr.sort((a, b) =>
-        (a.main_memory?.ram_size ?? 0) - (b.main_memory?.ram_size ?? 0) ||
-        (a.node_name || a.node_type).localeCompare(b.node_name || b.node_type)
+        (a.main_memory?.ram_size ?? 0) - (b.main_memory?.ram_size ?? 0) || compareNodeNames(a, b)
       );
     }
     if (sortKey === "ram-desc") {
       return arr.sort((a, b) =>
-        (b.main_memory?.ram_size ?? 0) - (a.main_memory?.ram_size ?? 0) ||
-        (a.node_name || a.node_type).localeCompare(b.node_name || b.node_type)
+        (b.main_memory?.ram_size ?? 0) - (a.main_memory?.ram_size ?? 0) || compareNodeNames(a, b)
       );
     }
-    return arr.sort((a, b) =>
-      (a.node_name || a.node_type).localeCompare(b.node_name || b.node_type)
-    );
+    return arr.sort(compareNodeNames);
   }, [filtered, sortKey]);
 
   const typeGroups = useMemo(() => {

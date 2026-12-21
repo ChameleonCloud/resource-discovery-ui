@@ -4,6 +4,7 @@ import type { SearchNodeItem, Reservation } from "../api/types";
 import { fetchNodeAvailability } from "../api/client";
 import { toDateInput, truncateToHour } from "../lib/dateUtils";
 import { RESERVATION_PALETTE, assignReservationColors, reservationKey } from "../lib/reservationColors";
+import { compareNodeNames } from "../lib/nodeSort";
 
 const DAY_MS = 86400000;
 const HOUR_MS = 3600000;
@@ -207,7 +208,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
     }
     return Array.from(map.entries())
       .sort(([, a], [, b]) => a[0].node_type.localeCompare(b[0].node_type) || a[0].site_id.localeCompare(b[0].site_id))
-      .map(([key, groupNodes]) => ({ key, groupNodes }));
+      .map(([key, groupNodes]) => ({ key, groupNodes: groupNodes.sort(compareNodeNames) }));
   }, [nodes]);
 
   const now = new Date();
