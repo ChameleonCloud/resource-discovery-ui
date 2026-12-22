@@ -47,11 +47,11 @@ const NODE: SearchNodeItem = {
   availability: "available",
 };
 
-function renderCalendar() {
+function renderCalendar(node = NODE, groupBy: "individual" | "type" = "individual") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <ReservationCalendar nodes={[NODE]} siteMap={new Map([["uc", { name: "CHI@UC" }]])} groupBy="individual" />
+      <ReservationCalendar nodes={[node]} siteMap={new Map([["uc", { name: "CHI@UC" }]])} groupBy={groupBy} />
     </QueryClientProvider>,
   );
 }
@@ -68,6 +68,17 @@ function range() {
 const TODAY_WEEK = { start: "2026-12-16", startHour: "0", end: "2026-12-23", endHour: "0" };
 
 describe("ReservationCalendar", () => {
+  it.each(["individual", "type"] as const)("grays out a restricted node and explains why on hover (%s)", (groupBy) => {
+    renderCalendar({ ...NODE, restricted: true, restricted_reason: "Class use" }, groupBy);
+    fireEvent.mouseMove(screen.getByTestId("node-warning"));
+    expect(screen.getByText(/authorized projects\. Reason: Class use/)).toBeInTheDocument();
+  });
+
+  it("does not gray out an open node", () => {
+    renderCalendar();
+    expect(screen.queryByTestId("node-warning")).not.toBeInTheDocument();
+  });
+
   it("starts the week view at the beginning of today and runs 7 days", () => {
     renderCalendar();
     expect(range()).toEqual(TODAY_WEEK);

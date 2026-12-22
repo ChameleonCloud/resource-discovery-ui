@@ -128,6 +128,9 @@ export interface SearchNodeItem {
   site_id: string;
   cluster_id: string;
   availability: "available" | "reserved" | "unknown" | "maintenance";
+  disabled?: boolean;
+  restricted?: boolean;
+  restricted_reason?: string | null;
   boot_mode?: string;
   gpu?: GpuInfo;
   fpga?: FpgaInfo;

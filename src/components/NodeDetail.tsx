@@ -5,6 +5,7 @@ import { AvailabilityCalendar } from "./AvailabilityCalendar";
 import { NodeSpecSummary, NodeSpecDetails, ReservationSnippets } from "./ReservationSnippets";
 import type { ReservationWindow } from "./ReservationSnippets";
 import type { DetailTab } from "../lib/urlState";
+import { nodeWarnings } from "../lib/nodeWarnings";
 
 interface Props {
   node: SearchNodeItem | null;
@@ -94,6 +95,12 @@ export function NodeDetail({ node, peerNodes, siteMap, reservationWindow, tab: c
 
           {node && (
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {!hideAvailability && nodeWarnings(node).map((warning) => (
+                <div key={warning} className="bg-yellow-50 border border-yellow-300 rounded-md px-4 py-3 text-sm text-yellow-900">
+                  {warning}
+                </div>
+              ))}
+
               {node.admin_note && (
                 <div className="bg-yellow-50 border border-yellow-300 rounded-md px-4 py-3 text-sm text-yellow-900">
                   <span className="font-semibold">Admin note: </span>{node.admin_note}

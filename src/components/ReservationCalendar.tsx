@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { useQueries } from "@tanstack/react-query";
 import type { SearchNodeItem, Reservation } from "../api/types";
 import { fetchNodeAvailability } from "../api/client";
 import { toDateInput, truncateToHour } from "../lib/dateUtils";
 import { RESERVATION_PALETTE, assignReservationColors, reservationKey } from "../lib/reservationColors";
 import { compareNodeNames } from "../lib/nodeSort";
+import { nodeWarnings } from "../lib/nodeWarnings";
 
 const DAY_MS = 86400000;
 const HOUR_MS = 3600000;
@@ -259,6 +260,16 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
       .filter((b): b is Bar => b !== null);
   }
 
+  function warningTooltip(node: SearchNodeItem) {
+    return {
+      onMouseMove: (e: MouseEvent) => {
+        setTooltipPos({ x: e.clientX, y: e.clientY });
+        setTooltip([node.node_name || node.node_type, ...nodeWarnings(node)].join("\n"));
+      },
+      onMouseLeave: () => setTooltip(null),
+    };
+  }
+
   if (nodes.length === 0) {
     return <div className="text-sm text-grey-med px-1 py-4">No nodes match the current filters.</div>;
   }
@@ -409,6 +420,17 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
                 <div style={{ width: LABEL_W, flexShrink: 0 }} />
                 <div className="relative" style={{ width: trackWidth, height: trackHeight, flexShrink: 0 }}>
                   <div className="absolute inset-0 bg-grey-lighter rounded" />
+                  {groupNodes.map((node, idx) =>
+                    nodeWarnings(node).length > 0 && (
+                      <div
+                        key={node.uid}
+                        data-testid="node-warning"
+                        className="absolute inset-x-0 bg-grey-med"
+                        style={{ top: idx * subRowH, height: subRowH - 1 }}
+                        {...warningTooltip(node)}
+                      />
+                    ),
+                  )}
                   {viewMode === "day" && <GridLines columns={config.columns} colWidth={colWidth} />}
                   {groupNodes.map((node, idx) =>
                     computeBars(node.uid).map((b, i) => (
@@ -455,9 +477,16 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
                     {node.availability === "maintenance" && (
                       <span className="ml-1 text-[9px] px-1 rounded bg-yellow-500 text-white">Maint.</span>
                     )}
+                    {node.restricted && (
+                      <span className="ml-1 text-[9px] px-1 rounded bg-grey text-white">Restricted</span>
+                    )}
                   </div>
                   <div className="relative" style={{ width: trackWidth, height: 18, flexShrink: 0 }}>
-                    <div className="absolute inset-0 bg-grey-lighter rounded" />
+                    {nodeWarnings(node).length > 0 ? (
+                      <div data-testid="node-warning" className="absolute inset-0 bg-grey-med rounded" {...warningTooltip(node)} />
+                    ) : (
+                      <div className="absolute inset-0 bg-grey-lighter rounded" />
+                    )}
                     {viewMode === "day" && <GridLines columns={config.columns} colWidth={colWidth} />}
                     {bars.map((b, i) => (
                       <div
@@ -488,7 +517,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
 
       {tooltip && (
         <div
-          className="fixed z-50 bg-grey-dark text-white text-xs rounded px-2 py-1 pointer-events-none shadow-lg whitespace-nowrap"
+          className="fixed z-50 bg-grey-dark text-white text-xs rounded px-2 py-1 pointer-events-none shadow-lg w-max max-w-md whitespace-pre-line"
           // On the right half of the window, open toward the left so it isn't cut off.
           style={
             tooltipPos.x > window.innerWidth / 2

@@ -90,7 +90,7 @@ export function NodeCard({ node, siteName, selected, onSelect, onClick }: Props)
         </div>
 
         <div className="mb-1.5">
-          <div className="flex items-center gap-1 mb-0.5">
+          <div className="flex flex-wrap items-center gap-1 mb-0.5">
             <span className="text-xs px-1 rounded bg-brand-info/10 text-brand-info font-medium leading-4">
               Bare metal
             </span>
@@ -100,6 +100,14 @@ export function NodeCard({ node, siteName, selected, onSelect, onClick }: Props)
             >
               {AVAILABILITY_LABELS[node.availability] ?? AVAILABILITY_LABELS.unknown}
             </span>
+            {node.restricted && (
+              <span
+                className="text-xs px-1 rounded-full bg-grey text-white font-medium leading-4"
+                title={node.restricted_reason ?? undefined}
+              >
+                Restricted
+              </span>
+            )}
             {!isCore && (
               <span className="text-xs px-1 rounded bg-grey-light text-grey font-medium leading-4">
                 Associate
