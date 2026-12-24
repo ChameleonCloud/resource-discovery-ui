@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -460,5 +460,45 @@ describe("DiscoveryPage URL state", () => {
 
     expect(currentUrl().searchParams.get("vmSite")).toBe("kvm");
     expect(currentUrl().searchParams.has("vm.calFlavor")).toBe(false);
+  });
+
+  it("collapses the sidebar by dragging and keeps it in the URL", async () => {
+    mockApi({});
+    renderPage();
+    fireEvent.mouseDown(screen.getByTitle(/Drag to resize or collapse/), { clientX: 256 });
+    fireEvent.mouseMove(document, { clientX: 10 });
+    fireEvent.mouseUp(document);
+
+    expect(currentUrl().searchParams.get("sidebar")).toBe("0");
+    expect(screen.queryByRole("button", { name: "Virtual Machines" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show sidebar" }));
+    expect(currentUrl().search).toBe("");
+    expect(screen.getByRole("button", { name: "Virtual Machines" })).toBeInTheDocument();
+  });
+
+  it("hides the cards and sidebar in simplified view and keeps it in the URL", async () => {
+    mockApi({});
+    renderPage();
+    await screen.findByRole("button", { name: "uc-bm01 at CHI@UC" });
+    await userEvent.click(screen.getByRole("switch", { name: "Simplified view" }));
+
+    expect(currentUrl().search).toBe("?cards=0&sidebar=0");
+    expect(screen.getByRole("button", { name: "Show sidebar" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Sort by" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "uc-bm01 at CHI@UC" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("switch", { name: "Simplified view" }));
+    expect(currentUrl().search).toBe("");
+    expect(screen.getByRole("button", { name: "uc-bm01 at CHI@UC" })).toBeInTheDocument();
+  });
+
+  it("restores collapsed VM cards from the URL", async () => {
+    mockApi({ kvm: [flavor("m1.small")] });
+    renderPage([], "", "/?view=vms&sidebar=0&cards=0");
+
+    expect(await screen.findByRole("switch", { name: "Simplified view", checked: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show sidebar" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "m1.small details" })).not.toBeInTheDocument();
   });
 });

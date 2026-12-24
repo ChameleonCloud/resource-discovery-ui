@@ -128,6 +128,19 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
     (t: DetailTab) => updateParams((p) => writeValue(p, PARAM.detailTab, t, "info")),
     [updateParams],
   );
+  const sidebarCollapsed = params.get(PARAM.sidebar) === "0";
+  const setSidebarCollapsed = useCallback(
+    (collapsed: boolean) => updateParams((p) => writeValue(p, PARAM.sidebar, collapsed ? "0" : null)),
+    [updateParams],
+  );
+  const cardsCollapsed = params.get(PARAM.cards) === "0";
+  const toggleSimplified = useCallback(
+    () => updateParams((p) => {
+      writeValue(p, PARAM.cards, cardsCollapsed ? null : "0");
+      writeValue(p, PARAM.sidebar, cardsCollapsed ? null : "0");
+    }),
+    [updateParams, cardsCollapsed],
+  );
   // The calendar's range is only written once it moves off the default, so a bookmark
   // without one keeps sliding with the current time.
   const calMode = readEnum<CalendarViewMode>(params, PARAM.calView, ["month", "week", "day"], "week");
@@ -622,6 +635,20 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
     </>
   );
 
+  const simplifiedToggle = (
+    <button
+      role="switch"
+      aria-checked={cardsCollapsed}
+      onClick={toggleSimplified}
+      className="ml-auto flex items-center gap-2 text-xs text-grey-dark hover:text-brand-info transition-colors"
+    >
+      Simplified view
+      <span className={`flex h-4 w-7 rounded-full p-0.5 transition-colors ${cardsCollapsed ? "bg-brand-info" : "bg-grey-med"}`}>
+        <span className={`h-3 w-3 rounded-full bg-white transition-transform ${cardsCollapsed ? "translate-x-3" : ""}`} />
+      </span>
+    </button>
+  );
+
   return (
     <div className="flex">
       <FilterSidebar
@@ -643,6 +670,8 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
         onViewChange={handleViewChange}
         cardView={cardView}
         onCardViewChange={setCardView}
+        collapsed={sidebarCollapsed}
+        onCollapsedChange={setSidebarCollapsed}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
@@ -687,6 +716,7 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
                       </button>
                     ))}
                   </div>
+                  {simplifiedToggle}
                 </div>
 
                 {availTab === "now" ? (
@@ -706,7 +736,7 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
               </div>
             )}
 
-            {isBmView && (
+            {isBmView && (!cardsCollapsed || filtersSummary) && (
               <div className="flex items-center gap-3 border-b border-grey-light py-1">
                 <div className="flex items-center gap-1.5 flex-wrap flex-1">
                   {debouncedQuery.trim() && (
@@ -743,22 +773,26 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
                   )}
                 </div>
                 {isFetching && <span className="text-grey-med text-xs">Refreshing…</span>}
-                <span className="text-xs text-grey tabular-nums">
-                  {cardView === "type"
-                    ? `${typeGroups.length} node type${typeGroups.length !== 1 ? "s" : ""}`
-                    : `${sorted.length} node${sorted.length !== 1 ? "s" : ""}`}
-                </span>
-                <select
-                  value={sortKey}
-                  onChange={(e) => setSortKey(e.target.value as SortKey)}
-                  className="text-xs border border-grey-light rounded px-2 py-1 text-grey-dark bg-white focus:outline-none focus:ring-1 focus:ring-brand-info"
-                  aria-label="Sort by"
-                >
-                  <option value="default">Sort: Soonest available</option>
-                  <option value="ram-asc">Sort: RAM low → high</option>
-                  <option value="ram-desc">Sort: RAM high → low</option>
-                  <option value="alphabetical">Sort: Alphabetical</option>
-                </select>
+                {!cardsCollapsed && (
+                  <>
+                    <span className="text-xs text-grey tabular-nums">
+                      {cardView === "type"
+                        ? `${typeGroups.length} node type${typeGroups.length !== 1 ? "s" : ""}`
+                        : `${sorted.length} node${sorted.length !== 1 ? "s" : ""}`}
+                    </span>
+                    <select
+                      value={sortKey}
+                      onChange={(e) => setSortKey(e.target.value as SortKey)}
+                      className="text-xs border border-grey-light rounded px-2 py-1 text-grey-dark bg-white focus:outline-none focus:ring-1 focus:ring-brand-info"
+                      aria-label="Sort by"
+                    >
+                      <option value="default">Sort: Soonest available</option>
+                      <option value="ram-asc">Sort: RAM low → high</option>
+                      <option value="ram-desc">Sort: RAM high → low</option>
+                      <option value="alphabetical">Sort: Alphabetical</option>
+                    </select>
+                  </>
+                )}
               </div>
             )}
 
@@ -787,7 +821,7 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
                     Reset filters
                   </button>
                 </div>
-              ) : (
+              ) : !cardsCollapsed && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                   {cardView === "individual"
                     ? sorted.map((node) => (
@@ -851,7 +885,8 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
                 </>
               ) : vmSiteId && (
                 <>
-                  <div className="bg-white border border-grey-light rounded-md p-6">
+                  <div className="relative bg-white border border-grey-light rounded-md p-6">
+                    <div className="absolute top-6 right-6">{simplifiedToggle}</div>
                     <FlavorCalendar
                       key={vmSiteId}
                       siteId={vmSiteId}
@@ -860,58 +895,67 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
                       onWindowChange={setFlavorCalendarWindow}
                       flavorId={flavorCalFlavorId}
                       onFlavorChange={setFlavorCalFlavorId}
+                      expanded={cardsCollapsed}
                     />
                   </div>
-                  <div className="flex items-center gap-3 border-b border-grey-light py-1">
-                    <div className="flex items-center gap-1.5 flex-wrap flex-1">
-                      {debouncedQuery.trim() && (
-                        <span className="flex items-center gap-1 text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">
-                          Search: &quot;{debouncedQuery.length > 24 ? `${debouncedQuery.slice(0, 24)}…` : debouncedQuery}&quot;
-                          <button onClick={() => onQueryChange("")} className="hover:text-purple-900 transition-colors" aria-label="Clear search">✕</button>
-                        </span>
-                      )}
-                      {flavorFilterChips.map((chip) => (
-                        <span key={chip.id} className="flex items-center gap-1 text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">
-                          {chip.label}
-                          <button onClick={() => setFlavorFilters(chip.clear(flavorFilters))} className="hover:text-purple-900 transition-colors" aria-label={`Remove filter: ${chip.label}`}>✕</button>
-                        </span>
-                      ))}
-                      {(flavorFilterChips.length > 0 || debouncedQuery.trim()) && (
-                        <button onClick={() => { setFlavorFilters(DEFAULT_FLAVOR_FILTERS); onQueryChange(""); }} className="text-xs text-link hover:text-link-hover transition-colors">
-                          Clear all
-                        </button>
+                  {(!cardsCollapsed || flavorFilterChips.length > 0 || debouncedQuery.trim()) && (
+                    <div className="flex items-center gap-3 border-b border-grey-light py-1">
+                      <div className="flex items-center gap-1.5 flex-wrap flex-1">
+                        {debouncedQuery.trim() && (
+                          <span className="flex items-center gap-1 text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">
+                            Search: &quot;{debouncedQuery.length > 24 ? `${debouncedQuery.slice(0, 24)}…` : debouncedQuery}&quot;
+                            <button onClick={() => onQueryChange("")} className="hover:text-purple-900 transition-colors" aria-label="Clear search">✕</button>
+                          </span>
+                        )}
+                        {flavorFilterChips.map((chip) => (
+                          <span key={chip.id} className="flex items-center gap-1 text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">
+                            {chip.label}
+                            <button onClick={() => setFlavorFilters(chip.clear(flavorFilters))} className="hover:text-purple-900 transition-colors" aria-label={`Remove filter: ${chip.label}`}>✕</button>
+                          </span>
+                        ))}
+                        {(flavorFilterChips.length > 0 || debouncedQuery.trim()) && (
+                          <button onClick={() => { setFlavorFilters(DEFAULT_FLAVOR_FILTERS); onQueryChange(""); }} className="text-xs text-link hover:text-link-hover transition-colors">
+                            Clear all
+                          </button>
+                        )}
+                      </div>
+                      {flavorsFetching && <span className="text-grey-med text-xs">Refreshing…</span>}
+                      {!cardsCollapsed && (
+                        <>
+                          <span className="text-xs text-grey tabular-nums">
+                            {`${sortedFlavors.length} flavor${sortedFlavors.length !== 1 ? "s" : ""}`}
+                          </span>
+                          <select
+                            value={sortKey}
+                            onChange={(e) => setSortKey(e.target.value as SortKey)}
+                            className="text-xs border border-grey-light rounded px-2 py-1 text-grey-dark bg-white focus:outline-none focus:ring-1 focus:ring-brand-info"
+                            aria-label="Sort by"
+                          >
+                            <option value="default">Sort: By vCPUs</option>
+                            <option value="ram-asc">Sort: RAM low → high</option>
+                            <option value="ram-desc">Sort: RAM high → low</option>
+                            <option value="alphabetical">Sort: Alphabetical</option>
+                          </select>
+                        </>
                       )}
                     </div>
-                    {flavorsFetching && <span className="text-grey-med text-xs">Refreshing…</span>}
-                    <span className="text-xs text-grey tabular-nums">
-                      {`${sortedFlavors.length} flavor${sortedFlavors.length !== 1 ? "s" : ""}`}
-                    </span>
-                    <select
-                      value={sortKey}
-                      onChange={(e) => setSortKey(e.target.value as SortKey)}
-                      className="text-xs border border-grey-light rounded px-2 py-1 text-grey-dark bg-white focus:outline-none focus:ring-1 focus:ring-brand-info"
-                      aria-label="Sort by"
-                    >
-                      <option value="default">Sort: By vCPUs</option>
-                      <option value="ram-asc">Sort: RAM low → high</option>
-                      <option value="ram-desc">Sort: RAM high → low</option>
-                      <option value="alphabetical">Sort: Alphabetical</option>
-                    </select>
-                  </div>
+                  )}
                   {vmViewSwitchers}
-                  <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                    {sortedFlavors.map((flavor) => (
-                      <FlavorCard
-                        key={flavor.uid}
-                        flavor={flavor}
-                        siteName={vmSiteName}
-                        count={flavorCounts.get(`${vmSiteId}:${flavor.uid}`) ?? 0}
-                        onCountChange={(count) => onFlavorCountChange(flavor, vmSiteId, count)}
-                        onClick={() => openFlavor(vmSiteId, flavor)}
-                      />
-                    ))}
-                  </div>
-                  {vmOnlyNodes.length > 0 && (
+                  {!cardsCollapsed && (
+                    <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                      {sortedFlavors.map((flavor) => (
+                        <FlavorCard
+                          key={flavor.uid}
+                          flavor={flavor}
+                          siteName={vmSiteName}
+                          count={flavorCounts.get(`${vmSiteId}:${flavor.uid}`) ?? 0}
+                          onCountChange={(count) => onFlavorCountChange(flavor, vmSiteId, count)}
+                          onClick={() => openFlavor(vmSiteId, flavor)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {!cardsCollapsed && vmOnlyNodes.length > 0 && (
                     <>
                       <div className="flex items-center gap-3 mt-2">
                         <div className="flex-1 border-t border-grey-light" />

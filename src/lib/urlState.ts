@@ -22,6 +22,8 @@ export const PARAM = {
   sort: "sort",
   availTab: "avail",
   detailTab: "tab",
+  sidebar: "sidebar",
+  cards: "cards",
   sites: "sites",
   nodeTypes: "types",
   calView: "cal",
