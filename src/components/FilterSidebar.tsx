@@ -48,6 +48,8 @@ interface Props {
   onViewChange: (view: "bare-metal" | "vms") => void;
   cardView: "individual" | "type";
   onCardViewChange: (v: "individual" | "type") => void;
+  collapsed: boolean;
+  onCollapsedChange: (collapsed: boolean) => void;
 }
 
 function FacetCheckbox({
@@ -219,7 +221,7 @@ const MAX_WIDTH = 800;
 const DEFAULT_WIDTH = 256;
 const WIDTH_STORAGE_KEY = "filterSidebarWidth";
 
-export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFilters, onFlavorFiltersChange, sites, selectedSites, sitesDifferFromDefault, chipSelectionsSize, onSiteToggle, selectedNodeTypes, onNodeTypeToggle, onReset, view, onViewChange, cardView, onCardViewChange }: Props) {
+export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFilters, onFlavorFiltersChange, sites, selectedSites, sitesDifferFromDefault, chipSelectionsSize, onSiteToggle, selectedNodeTypes, onNodeTypeToggle, onReset, view, onViewChange, cardView, onCardViewChange, collapsed, onCollapsedChange }: Props) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showAssociateSites, setShowAssociateSites] = useState(false);
   const [width, setWidth] = useState(() => {
@@ -231,9 +233,9 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
-    startRef.current = { x: e.clientX, width };
+    startRef.current = { x: e.clientX, width: collapsed ? 0 : width };
     setIsResizing(true);
-  }, [width]);
+  }, [width, collapsed]);
 
   const handleDoubleClick = useCallback(() => {
     setWidth(DEFAULT_WIDTH);
@@ -245,7 +247,10 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
 
     function handleMouseMove(e: MouseEvent) {
       const next = startRef.current.width + (e.clientX - startRef.current.x);
-      setWidth(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, next)));
+      const collapse = next < MIN_WIDTH / 2;
+      onCollapsedChange(collapse);
+      if (!collapse) setWidth(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, next)));
+      else if (startRef.current.width) setWidth(startRef.current.width);
     }
     function handleMouseUp() {
       setIsResizing(false);
@@ -258,7 +263,7 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
       document.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [isResizing]);
+  }, [isResizing, onCollapsedChange]);
 
   useEffect(() => {
     localStorage.setItem(WIDTH_STORAGE_KEY, String(width));
@@ -345,6 +350,20 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
   const showBmFilters = view === "bare-metal";
   const showVmFilters = KVM_ENABLED && view === "vms";
 
+  if (collapsed) {
+    return (
+      <aside className="flex-shrink-0 sticky top-20 self-start h-[calc(100vh-5rem)]">
+        <button
+          onMouseDown={handleMouseDown}
+          onClick={() => onCollapsedChange(false)}
+          aria-label="Show sidebar"
+          title="Drag or click to show sidebar"
+          className="block h-full w-2.5 cursor-col-resize bg-white border-r border-grey-light hover:bg-brand-info/40"
+        />
+      </aside>
+    );
+  }
+
   return (
     <aside
       style={{ width }}
@@ -353,7 +372,7 @@ export function FilterSidebar({ all, filters, onFiltersChange, flavors, flavorFi
       <div
         onMouseDown={handleMouseDown}
         onDoubleClick={handleDoubleClick}
-        title="Drag to resize, double-click to reset"
+        title="Drag to resize or collapse, double-click to reset"
         className={`absolute top-0 right-0 h-full w-1.5 cursor-col-resize hover:bg-brand-info/40 ${isResizing ? "bg-brand-info/40" : ""}`}
       />
       {KVM_ENABLED && (

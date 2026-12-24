@@ -12,9 +12,7 @@ const CHART = {
   muted: "#aaaaaa",
 } as const;
 
-const SVG_HEIGHT = 80;
 const SVG_PADDING = { top: 8, bottom: 20, left: 48, right: 16 };
-const CHART_H = SVG_HEIGHT - SVG_PADDING.top - SVG_PADDING.bottom;
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -53,6 +51,7 @@ interface FlavorCalendarProps {
   /** Controlled flavor choice; falls back to internal state when omitted. */
   flavorId?: string | null;
   onFlavorChange?: (flavorId: string) => void;
+  expanded?: boolean;
 }
 
 function parseUTC(s: string): Date {
@@ -61,8 +60,10 @@ function parseUTC(s: string): Date {
 
 
 export function FlavorCalendar({
-  siteId, flavors, window: controlledWindow, onWindowChange, flavorId: controlledFlavorId, onFlavorChange,
+  siteId, flavors, window: controlledWindow, onWindowChange, flavorId: controlledFlavorId, onFlavorChange, expanded = false,
 }: FlavorCalendarProps) {
+  const svgHeight = expanded ? 320 : 80;
+  const chartH = svgHeight - SVG_PADDING.top - SVG_PADDING.bottom;
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState(500);
 
@@ -147,7 +148,7 @@ export function FlavorCalendar({
     const xS = (d: Date) =>
       SVG_PADDING.left + ((d.getTime() - startDate.getTime()) / totalMs) * chartW;
     const yS = (v: number) =>
-      SVG_PADDING.top + CHART_H - (v / Math.max(total, 1)) * CHART_H;
+      SVG_PADDING.top + chartH - (v / Math.max(total, 1)) * chartH;
 
     const firstStart = parseUTC(segs[0].start);
     let stepD = `M ${xS(firstStart)},${yS(segs[0].available)} H ${xS(parseUTC(segs[0].end))}`;
@@ -174,7 +175,7 @@ export function FlavorCalendar({
     }
 
     return { total, stepD, areaD, tickDates, tickIntervalMs, xS };
-  }, [data, startDate, endDate, containerWidth]);
+  }, [data, startDate, endDate, containerWidth, chartH]);
 
   function handleMouseMove(e: React.MouseEvent<SVGSVGElement>) {
     if (!chartContent || !data) return;
@@ -300,7 +301,7 @@ export function FlavorCalendar({
         ) : (
           <svg
             width="100%"
-            height={SVG_HEIGHT}
+            height={svgHeight}
             aria-label="Flavor availability chart"
             onMouseMove={handleMouseMove}
             onMouseLeave={() => setHover(null)}
@@ -309,10 +310,10 @@ export function FlavorCalendar({
             <text x={SVG_PADDING.left - 4} y={SVG_PADDING.top + 4} textAnchor="end" fontSize="0.75rem" fill={CHART.text}>
               {chartContent.total.toLocaleString()}
             </text>
-            <text x={SVG_PADDING.left - 4} y={SVG_PADDING.top + CHART_H / 2 + 4} textAnchor="end" fontSize="0.75rem" fill={CHART.text}>
+            <text x={SVG_PADDING.left - 4} y={SVG_PADDING.top + chartH / 2 + 4} textAnchor="end" fontSize="0.75rem" fill={CHART.text}>
               {Math.round(chartContent.total / 2).toLocaleString()}
             </text>
-            <text x={SVG_PADDING.left - 4} y={SVG_PADDING.top + CHART_H + 2} textAnchor="end" fontSize="0.75rem" fill={CHART.text}>
+            <text x={SVG_PADDING.left - 4} y={SVG_PADDING.top + chartH + 2} textAnchor="end" fontSize="0.75rem" fill={CHART.text}>
               0
             </text>
 
@@ -321,8 +322,8 @@ export function FlavorCalendar({
                 key={frac}
                 x1={SVG_PADDING.left}
                 x2={containerWidth - SVG_PADDING.right}
-                y1={SVG_PADDING.top + frac * CHART_H}
-                y2={SVG_PADDING.top + frac * CHART_H}
+                y1={SVG_PADDING.top + frac * chartH}
+                y2={SVG_PADDING.top + frac * chartH}
                 stroke={CHART.gridLine}
                 strokeWidth="0.5"
               />
@@ -342,7 +343,7 @@ export function FlavorCalendar({
                 x1={hover.svgX}
                 x2={hover.svgX}
                 y1={SVG_PADDING.top}
-                y2={SVG_PADDING.top + CHART_H}
+                y2={SVG_PADDING.top + chartH}
                 stroke={CHART.muted}
                 strokeWidth="1"
                 strokeDasharray="3 2"
@@ -360,12 +361,12 @@ export function FlavorCalendar({
                   <line
                     x1={x}
                     x2={x}
-                    y1={SVG_PADDING.top + CHART_H}
-                    y2={SVG_PADDING.top + CHART_H + 4}
+                    y1={SVG_PADDING.top + chartH}
+                    y2={SVG_PADDING.top + chartH + 4}
                     stroke={CHART.muted}
                     strokeWidth="0.5"
                   />
-                  <text x={x} y={SVG_HEIGHT - 2} textAnchor={tickAnchor(x, containerWidth)} fontSize="0.75rem" fill={CHART.text}>
+                  <text x={x} y={svgHeight - 2} textAnchor={tickAnchor(x, containerWidth)} fontSize="0.75rem" fill={CHART.text}>
                     {label}
                   </text>
                 </g>
