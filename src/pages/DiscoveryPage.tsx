@@ -730,7 +730,7 @@ export function DiscoveryPage({ cart, query, onQueryChange, onCartChange, onFlav
                   />
                 ) : (
                   <div className="px-6 py-3">
-                    <ReservationCalendar nodes={filtered} siteMap={siteMap} groupBy={cardView === "type" ? "type" : "individual"} onNodeClick={openNode} staleSiteIds={staleSiteIds} window={calendarWindow} onWindowChange={setCalendarWindow} expanded={cardsCollapsed} />
+                    <ReservationCalendar nodes={filtered} siteMap={siteMap} groupBy={cardView === "type" ? "type" : "individual"} onNodeClick={openNode} staleSiteIds={staleSiteIds} window={calendarWindow} onWindowChange={setCalendarWindow} />
                   </div>
                 )}
               </div>

@@ -114,10 +114,9 @@ interface Props {
   /** Controlled view and date range; falls back to internal state when omitted. */
   window?: CalendarWindow;
   onWindowChange?: (w: CalendarWindow) => void;
-  expanded?: boolean;
 }
 
-export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, staleSiteIds, window: controlledWindow, onWindowChange, expanded = false }: Props) {
+export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, staleSiteIds, window: controlledWindow, onWindowChange }: Props) {
   const [ownWindow, setOwnWindow] = useState<CalendarWindow>(() => defaultCalendarWindow("week"));
   const { mode: viewMode, start: startDate, end: endDate } = controlledWindow ?? ownWindow;
   const setWindow = onWindowChange ?? setOwnWindow;
@@ -401,7 +400,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
         );
 
         if (groupBy === "type") {
-          const subRowH = expanded ? 10 : 5;
+          const subRowH = 5;
           const trackHeight = Math.max(groupNodes.length * subRowH, 8);
           return (
             <div key={key} className={`mb-2 ${isStale ? "opacity-40" : ""}`}>
@@ -445,7 +444,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
             {groupNodes.map((node) => {
               const bars = computeBars(node.uid);
               return (
-                <div key={node.uid} className="flex items-center" style={{ height: expanded ? 36 : 24 }}>
+                <div key={node.uid} className="flex items-center" style={{ height: 24 }}>
                   <div
                     style={{ width: LABEL_W, flexShrink: 0 }}
                     className="text-xs text-grey truncate pr-2 bg-white cursor-pointer hover:text-link"
@@ -457,7 +456,7 @@ export function ReservationCalendar({ nodes, siteMap, groupBy, onNodeClick, stal
                       <span className="ml-1 text-[9px] px-1 rounded bg-yellow-500 text-white">Maint.</span>
                     )}
                   </div>
-                  <div className="relative" style={{ width: trackWidth, height: expanded ? 30 : 18, flexShrink: 0 }}>
+                  <div className="relative" style={{ width: trackWidth, height: 18, flexShrink: 0 }}>
                     <div className="absolute inset-0 bg-grey-lighter rounded" />
                     {viewMode === "day" && <GridLines columns={config.columns} colWidth={colWidth} />}
                     {bars.map((b, i) => (
